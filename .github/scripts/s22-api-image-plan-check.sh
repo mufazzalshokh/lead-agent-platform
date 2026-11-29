@@ -42,7 +42,10 @@ jq -e \
     and .variables.api_git_commit_sha.value == $api_commit
     and .variables.api_deployment_timestamp.value == $api_timestamp
     and .variables.api_migration_head.value == $api_migration_head
-    and .variables.migration_head.value == "0031_s22_widget_inbound_route_management"
+    and (.variables.migration_head.value == "0031_s22_widget_inbound_route_management"
+      or (.variables.migration_head.value == "0033_first_owner_signup"
+        and $runtime_migration_head == "0033_first_owner_signup"
+        and $api_migration_head == "0033_first_owner_signup"))
     and .variables.runtime_migration_head.value == $runtime_migration_head
     and .variables.api_image.value == $api_image
     and .variables.web_image.value == $web_image
@@ -83,6 +86,10 @@ jq -e \
   --arg image "$EXPECTED_IMAGE" \
   --arg timestamp "$EXPECTED_TIMESTAMP" \
   --arg migration_head "$EXPECTED_API_MIGRATION_HEAD" '
+  def stable_environment:
+    [.[] | select(.name != "DEPLOYMENT_GIT_SHA" and .name != "DEPLOYMENT_MIGRATION_HEAD"
+      and .name != "DEPLOYMENT_TIMESTAMP" and .name != "DEPLOYMENT_IMAGE_DIGEST"
+      and .name != "AUTH_STAGING_SIMPLE_SIGN_IN")] | sort_by(.name);
   [.resource_changes[]
    | select(.address == "google_cloud_run_v2_service.api[0]")
    | .change] as $changes
@@ -110,6 +117,12 @@ jq -e \
     and any($changes[0].after.template[0].containers[0].env[]; .name == "DEPLOYMENT_MIGRATION_HEAD" and .value == $migration_head)
     and any($changes[0].after.template[0].containers[0].env[]; .name == "DEPLOYMENT_TIMESTAMP" and .value == $timestamp)
     and any($changes[0].after.template[0].containers[0].env[]; .name == "DEPLOYMENT_IMAGE_DIGEST" and .value == $image)
+    and (if $migration_head == "0033_first_owner_signup" then
+          ($changes[0].before.template[0].containers[0].env | stable_environment)
+          == ($changes[0].after.template[0].containers[0].env | stable_environment)
+          and ([$changes[0].after.template[0].containers[0].env[]
+                | select(.name == "AUTH_STAGING_SIMPLE_SIGN_IN") | .value] == ["true"])
+         else true end)
     and ([ $changes[0].before.template[0].containers[0].env[]
            | select(.value_source != null and .value_source != [])
            | {name, value_source} ]

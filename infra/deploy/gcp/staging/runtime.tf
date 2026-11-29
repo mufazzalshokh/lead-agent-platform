@@ -58,7 +58,9 @@ locals {
     TELEGRAM_WEBHOOK_URL            = "${var.web_public_origin}/v1/webhooks/telegram"
     WIDGET_PLATFORM_ORIGIN          = var.web_public_origin
     WIDGET_PUBLIC_API_ORIGIN        = var.web_public_origin
-  })
+    }, local.api_migration_head == "0033_first_owner_signup" ? {
+    AUTH_STAGING_SIMPLE_SIGN_IN = "true"
+  } : {})
 
   api_secret_env = {
     AUTH0_CLIENT_SECRET              = "auth0-client-secret"

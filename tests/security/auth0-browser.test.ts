@@ -18,7 +18,7 @@ const CALLBACK = "https://staff.example.test/v1/staff/auth/callback";
 const MULTI_FACTOR_AUTHENTICATION_CONTEXT =
   "http://schemas.openid.net/pape/policies/2007/06/multi-factor";
 
-const configuration = createStaffWebAuthConfig({
+const configurationInput = {
   browserEnvelopeKey: Buffer.alloc(32, 1).toString("base64url"),
   callbackUri: CALLBACK,
   clientId: CLIENT_ID,
@@ -30,7 +30,8 @@ const configuration = createStaffWebAuthConfig({
   requireMfa: true,
   staffAllowedOrigins: ["https://staff.example.test"],
   staffApplicationOrigin: "https://staff.example.test",
-});
+};
+const configuration = createStaffWebAuthConfig(configurationInput);
 
 describe("S6.6 Auth0 Authorization Code + PKCE client", () => {
   it("generates independent state, nonce, and S256 PKCE authorization requests", async () => {
@@ -60,6 +61,27 @@ describe("S6.6 Auth0 Authorization Code + PKCE client", () => {
     expect(signup.searchParams.get("screen_hint")).toBe("signup");
     expect(signup.searchParams.get("prompt")).toBe("login");
     expect(signup.searchParams.get("acr_values")).toBe(MULTI_FACTOR_AUTHENTICATION_CONTEXT);
+  });
+
+  it("omits MFA only for staging sign-in and signup when simplified sign-in is enabled", async () => {
+    const staging = createStaffWebAuthConfig({
+      ...configurationInput,
+      deploymentEnvironment: "staging",
+      stagingSimpleSignIn: true,
+    });
+    const client = createAuth0BrowserOidcClientForTests(staging, () =>
+      Promise.reject(new TypeError("network disabled")),
+    );
+    for (const purpose of ["login", "reauthenticate", "signup"] as const) {
+      const authorization = new URL((await client.begin(purpose)).authorizationUrl);
+      expect(authorization.searchParams.has("acr_values")).toBe(false);
+    }
+    for (const purpose of ["invitation", "step_up"] as const) {
+      const authorization = new URL((await client.begin(purpose)).authorizationUrl);
+      expect(authorization.searchParams.get("acr_values")).toBe(
+        MULTI_FACTOR_AUTHENTICATION_CONTEXT,
+      );
+    }
   });
 
   it("validates the callback and returns only bounded authentication evidence", async () => {

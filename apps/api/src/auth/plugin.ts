@@ -12,7 +12,7 @@ import {
   type OrganizationId,
   type StaffSignupInput,
 } from "@lead-agent/contracts";
-import type { StaffWebAuthConfig } from "@lead-agent/config";
+import { requiresStaffBrowserMfa, type StaffWebAuthConfig } from "@lead-agent/config";
 import {
   BrowserOidcCallbackInvalidError,
   type StaffBrowserOidcClient,
@@ -830,7 +830,10 @@ const registerStaffAuth = async (
         expectedState: transaction.state,
         maximumAgeSeconds: transaction.maximumAgeSeconds,
       });
-      if (dependencies.config.requireMfa && oidc.authenticationLevel !== "mfa") {
+      if (
+        requiresStaffBrowserMfa(dependencies.config, transaction.purpose) &&
+        oidc.authenticationLevel !== "mfa"
+      ) {
         stage = "mfa_required";
         throw new OidcCredentialInvalidError();
       }
@@ -840,6 +843,17 @@ const registerStaffAuth = async (
         expectedNonce: transaction.nonce,
         idToken: oidc.idToken,
       });
+
+      if (
+        (transaction.purpose === "signup" ||
+          (transaction.purpose === "login" &&
+            dependencies.config.stagingSimpleSignIn &&
+            oidc.authenticationLevel === "single_factor")) &&
+        oidc.verifiedEmailTarget === null
+      ) {
+        await reply.redirect("/signup?result=verify-email", 303);
+        return;
+      }
 
       if (transaction.purpose === "invitation") {
         stage = "invitation_proof_issuance";
@@ -869,10 +883,6 @@ const registerStaffAuth = async (
 
       if (transaction.purpose === "signup") {
         stage = "signup_provisioning";
-        if (oidc.verifiedEmailTarget === null) {
-          await reply.redirect("/signup?result=verify-email", 303);
-          return;
-        }
         if (signup === undefined || transaction.signup === undefined) {
           throw new AuthorizationDeniedError();
         }

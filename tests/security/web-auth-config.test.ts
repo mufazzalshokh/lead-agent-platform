@@ -34,6 +34,25 @@ describe("S6.6 web authentication configuration", () => {
     expect(() => createStaffWebAuthConfig({ ...valid(), requireMfa: false })).toThrow();
   });
 
+  it("admits simplified sign-in only for an explicitly configured staging deployment", () => {
+    expect(createStaffWebAuthConfig(valid()).stagingSimpleSignIn).toBe(false);
+    expect(() => createStaffWebAuthConfig({ ...valid(), stagingSimpleSignIn: true })).toThrow();
+    expect(() =>
+      createStaffWebAuthConfig({
+        ...valid(),
+        deploymentEnvironment: "production",
+        stagingSimpleSignIn: true,
+      }),
+    ).toThrow();
+    expect(
+      createStaffWebAuthConfig({
+        ...valid(),
+        deploymentEnvironment: "staging",
+        stagingSimpleSignIn: true,
+      }).stagingSimpleSignIn,
+    ).toBe(true);
+  });
+
   it("rejects wildcard, malformed, or untrusted staff origins", () => {
     expect(() => createStaffWebAuthConfig({ ...valid(), staffAllowedOrigins: ["*"] })).toThrow();
     expect(() =>

@@ -116,7 +116,7 @@ type FixtureControls = {
   verifiedEmail: string | null;
 };
 
-const createFixture = () => {
+const createFixture = (stagingSimpleSignIn = false) => {
   const controls: FixtureControls = {
     acceptedOrganizations: [],
     authorizationPurposes: [],
@@ -177,11 +177,13 @@ const createFixture = () => {
     callbackUri: "https://staff.example.test/v1/staff/auth/callback",
     clientId: "staff-client",
     clientSecret: "server-only-test-value",
+    deploymentEnvironment: stagingSimpleSignIn ? "staging" : "production",
     environment: "production",
     invitationTargetEncryptionKey: Buffer.alloc(32, 2).toString("base64url"),
     invitationTargetLookupKey: Buffer.alloc(32, 3).toString("base64url"),
     issuer: "https://tenant.auth0.example/",
     requireMfa: true,
+    stagingSimpleSignIn,
     staffAllowedOrigins: [STAFF_ORIGIN],
     staffApplicationOrigin: STAFF_ORIGIN,
   });
@@ -289,9 +291,11 @@ const finishSignup = async (fixture: ReturnType<typeof createFixture>) => {
 };
 
 describe("Clinic workspace signup", () => {
-  it("provisions from sealed details after verification and reopens the workspace on sign-in", async () => {
-    const fixture = createFixture();
+  it.each(["production", "staging"])("provisions and reopens the workspace in %s", async (mode) => {
+    const staging = mode === "staging";
+    const fixture = createFixture(staging);
     fixture.controls.identityUser = null;
+    if (staging) fixture.controls.authenticationLevel = "single_factor";
     try {
       const callback = await finishSignup(fixture);
       expect(callback.statusCode).toBe(303);
@@ -331,17 +335,18 @@ describe("Clinic workspace signup", () => {
     }
   });
 
-  it.each(["unverified email", "missing MFA"] as const)(
+  it.each(["unverified email", "missing MFA", "unverified staging email"] as const)(
     "writes nothing with %s",
     async (failure) => {
-      const fixture = createFixture();
-      if (failure === "unverified email") fixture.controls.verifiedEmail = null;
-      else fixture.controls.authenticationLevel = "single_factor";
+      const staging = failure === "unverified staging email";
+      const fixture = createFixture(staging);
+      if (failure !== "missing MFA") fixture.controls.verifiedEmail = null;
+      if (failure !== "unverified email") fixture.controls.authenticationLevel = "single_factor";
       try {
         const callback = await finishSignup(fixture);
         expect(callback.statusCode).toBe(303);
         expect(callback.headers.location).toBe(
-          failure === "unverified email" ? "/signup?result=verify-email" : "/signup?result=retry",
+          failure === "missing MFA" ? "/signup?result=retry" : "/signup?result=verify-email",
         );
         expect(fixture.controls.signupDetails).toEqual([]);
         expect(
@@ -370,6 +375,31 @@ describe("Clinic workspace signup", () => {
       });
       expect(suppliedTenant.statusCode).toBe(400);
       expect(fixture.controls.authorizationPurposes).toEqual([]);
+    } finally {
+      await fixture.api.close();
+    }
+  });
+
+  it("requires a verified address for single-factor staging sign-in", async () => {
+    const fixture = createFixture(true);
+    fixture.controls.authenticationLevel = "single_factor";
+    fixture.controls.verifiedEmail = null;
+    try {
+      const login = await fixture.api.inject({ method: "GET", url: "/v1/staff/auth/login" });
+      const callback = await fixture.api.inject({
+        method: "GET",
+        url: "/v1/staff/auth/callback?code=login-code&state=" + authorizationState(login.headers),
+        headers: {
+          cookie: cookieHeader([
+            "__Host-lead-auth-transaction",
+            cookieValue(login.headers, "__Host-lead-auth-transaction"),
+          ]),
+        },
+      });
+      expect(callback.headers.location).toBe("/signup?result=verify-email");
+      expect(
+        setCookieLines(callback.headers).some((line) => line.startsWith("__Host-lead-session=")),
+      ).toBe(false);
     } finally {
       await fixture.api.close();
     }

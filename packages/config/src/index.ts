@@ -31,7 +31,9 @@ export {
 export {
   createStaffWebAuthConfig,
   loadStaffWebAuthConfig,
+  requiresStaffBrowserMfa,
   type ApplicationEnvironment,
+  type StaffBrowserAuthorizationPurpose,
   type StaffWebAuthConfig,
   type StaffWebAuthConfigInput,
 } from "./web-auth.js";

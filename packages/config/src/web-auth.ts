@@ -13,10 +13,12 @@ export type StaffWebAuthConfigInput = Readonly<{
   callbackUri: unknown;
   clientId: unknown;
   clientSecret: unknown;
+  deploymentEnvironment?: unknown;
   environment: unknown;
   invitationTargetEncryptionKey: unknown;
   invitationTargetLookupKey: unknown;
   requireMfa: unknown;
+  stagingSimpleSignIn?: unknown;
   staffAllowedOrigins: unknown;
   staffApplicationOrigin: unknown;
   issuer: unknown;
@@ -33,6 +35,7 @@ export type StaffWebAuthConfig = Readonly<{
   invitationTargetLookupKey: Uint8Array;
   issuer: string;
   requireMfa: boolean;
+  stagingSimpleSignIn: boolean;
   staffAllowedOrigins: readonly string[];
   staffApplicationOrigin: string;
   tokenEndpoint: string;
@@ -179,6 +182,13 @@ export const createStaffWebAuthConfig = (input: StaffWebAuthConfigInput): StaffW
   ) {
     throw new ConfigurationValidationError("requireMfa");
   }
+  const stagingSimpleSignIn = input.stagingSimpleSignIn ?? false;
+  if (
+    typeof stagingSimpleSignIn !== "boolean" ||
+    (stagingSimpleSignIn && input.deploymentEnvironment !== "staging")
+  ) {
+    throw new ConfigurationValidationError("stagingSimpleSignIn");
+  }
   const browserEnvelopeKey = requireKey(input.browserEnvelopeKey, "browserEnvelopeKey");
   const invitationTargetEncryptionKey = requireKey(
     input.invitationTargetEncryptionKey,
@@ -206,12 +216,23 @@ export const createStaffWebAuthConfig = (input: StaffWebAuthConfigInput): StaffW
     invitationTargetLookupKey,
     issuer,
     requireMfa: input.requireMfa,
+    stagingSimpleSignIn,
     staffAllowedOrigins,
     staffApplicationOrigin,
     tokenEndpoint: new URL("oauth/token", issuer).toString(),
     [webAuthConfigBrand]: true as const,
   });
 };
+
+export type StaffBrowserAuthorizationPurpose =
+  "invitation" | "login" | "reauthenticate" | "signup" | "step_up";
+
+export const requiresStaffBrowserMfa = (
+  config: StaffWebAuthConfig,
+  purpose: StaffBrowserAuthorizationPurpose,
+): boolean =>
+  purpose === "step_up" ||
+  (config.requireMfa && (!config.stagingSimpleSignIn || purpose === "invitation"));
 
 const requiredEnvironmentValue = (
   environment: NodeJS.ProcessEnv,
@@ -224,6 +245,7 @@ export const loadStaffWebAuthConfig = (environment: NodeJS.ProcessEnv): StaffWeb
     callbackUri: requiredEnvironmentValue(environment, "AUTH0_CALLBACK_URI"),
     clientId: requiredEnvironmentValue(environment, "AUTH0_CLIENT_ID"),
     clientSecret: requiredEnvironmentValue(environment, "AUTH0_CLIENT_SECRET"),
+    deploymentEnvironment: requiredEnvironmentValue(environment, "DEPLOYMENT_ENVIRONMENT"),
     environment: requiredEnvironmentValue(environment, "APP_ENV"),
     invitationTargetEncryptionKey: requiredEnvironmentValue(
       environment,
@@ -235,6 +257,8 @@ export const loadStaffWebAuthConfig = (environment: NodeJS.ProcessEnv): StaffWeb
     ),
     issuer: requiredEnvironmentValue(environment, "AUTH0_ISSUER"),
     requireMfa: requiredEnvironmentValue(environment, "AUTH_PRODUCTION_MFA_REQUIRED") === "true",
+    stagingSimpleSignIn:
+      requiredEnvironmentValue(environment, "AUTH_STAGING_SIMPLE_SIGN_IN") === "true",
     staffAllowedOrigins:
       requiredEnvironmentValue(environment, "STAFF_ALLOWED_ORIGINS")?.split(",") ?? [],
     staffApplicationOrigin: requiredEnvironmentValue(environment, "STAFF_APPLICATION_ORIGIN"),

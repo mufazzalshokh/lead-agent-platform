@@ -25,11 +25,18 @@ its existing access path. The [integration controls](../../apps/web/src/app/staf
 continue to require an active owner/admin membership.
 
 The retained staging journey used a prepared owner. On the release candidate,
-prove new Auth0 registration, email verification and MFA with two synthetic
-owners. Retry one registration, confirm a single workspace and owner membership,
+prove new Auth0 registration and email verification with two synthetic owners.
+Retry one registration, confirm a single workspace and owner membership,
 and verify denial of foreign workspace or provider account access. Complete a
 supported account connection through the normal owner controls. Stage the
 migration and verify the Auth0 signup connection before collecting that evidence.
+
+Staging can collect the onboarding and tenant-isolation evidence with verified
+email and password if `AUTH_STAGING_SIMPLE_SIGN_IN` is enabled. Only a staging
+deployment can enable this setting. Invitations and step-up still request MFA.
+Check the staging Auth0 tenant policy and post-login Actions for additional MFA
+prompts. Retain the production-policy MFA browser proof as a separate release
+criterion.
 
 For this candidate, use `migration_head=0033_first_owner_signup`. Prepare the
 `migrator-image-update` plan against the live API, Web, and Worker provenance.

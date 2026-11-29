@@ -1,4 +1,8 @@
-import type { StaffWebAuthConfig } from "@lead-agent/config";
+import {
+  requiresStaffBrowserMfa,
+  type StaffBrowserAuthorizationPurpose,
+  type StaffWebAuthConfig,
+} from "@lead-agent/config";
 import { OidcCredentialInvalidError, OidcProviderUnavailableError } from "@lead-agent/security";
 import {
   Configuration,
@@ -20,8 +24,7 @@ const PROVIDER_REQUEST_TIMEOUT_SECONDS = 10;
 const MULTI_FACTOR_AUTHENTICATION_CONTEXT =
   "http://schemas.openid.net/pape/policies/2007/06/multi-factor";
 
-export type BrowserAuthorizationPurpose =
-  "invitation" | "login" | "reauthenticate" | "signup" | "step_up";
+export type BrowserAuthorizationPurpose = StaffBrowserAuthorizationPurpose;
 
 export type BrowserOidcCallbackFailure =
   | "callback_authentication_methods_invalid"
@@ -216,7 +219,9 @@ const createClient = (
       const challenge = await calculatePKCECodeChallenge(codeVerifier);
       const maximumAgeSeconds = purpose === "step_up" ? 900 : 43_200;
       const authorizationUrl = buildAuthorizationUrl(client, {
-        ...(configuration.requireMfa ? { acr_values: MULTI_FACTOR_AUTHENTICATION_CONTEXT } : {}),
+        ...(requiresStaffBrowserMfa(configuration, purpose)
+          ? { acr_values: MULTI_FACTOR_AUTHENTICATION_CONTEXT }
+          : {}),
         client_id: configuration.clientId,
         code_challenge: challenge,
         code_challenge_method: "S256",
