@@ -57,6 +57,8 @@ test("signup migration uses the isolated migrator and reviewed application rollo
       "migrator-image-verify",
       "migration-resume",
       "migration-validate",
+      "api-image-update",
+      "api-image-verify",
       "full",
     ],
   );
