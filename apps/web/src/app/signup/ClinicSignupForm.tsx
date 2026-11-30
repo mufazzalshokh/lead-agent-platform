@@ -4,12 +4,19 @@ import {
   StaffSignupInputSchema,
   StaffStepUpNavigationSchema,
   isSchemaValue,
+  type StaffSignupInput,
 } from "@lead-agent/contracts";
 import { useState, type SubmitEvent } from "react";
 
 import { readFormText } from "../../lib/staff-clinic-configuration";
 
-export function ClinicSignupForm({ apiOrigin }: Readonly<{ apiOrigin: string }>) {
+export function ClinicSignupForm({
+  apiOrigin,
+  completeSignup,
+}: Readonly<{
+  apiOrigin: string;
+  completeSignup?: (details: StaffSignupInput) => Promise<void>;
+}>) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -29,6 +36,10 @@ export function ClinicSignupForm({ apiOrigin }: Readonly<{ apiOrigin: string }>)
     setPending(true);
     setMessage(null);
     try {
+      if (completeSignup !== undefined) {
+        await completeSignup(details);
+        return;
+      }
       const response = await fetch(`${apiOrigin}/v1/staff/auth/signup`, {
         body: JSON.stringify(details),
         credentials: "include",
@@ -70,7 +81,11 @@ export function ClinicSignupForm({ apiOrigin }: Readonly<{ apiOrigin: string }>)
       </label>
       {message === null ? null : <p role="alert">{message}</p>}
       <button className="primary-button" disabled={pending} type="submit">
-        {pending ? "Opening secure registration…" : "Continue to account verification"}
+        {pending
+          ? "Opening secure registration…"
+          : completeSignup === undefined
+            ? "Continue to account verification"
+            : "Create clinic workspace"}
       </button>
     </form>
   );

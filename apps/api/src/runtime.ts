@@ -21,6 +21,7 @@ import {
 import {
   createAuth0BrowserOidcClient,
   createAuth0OidcIdentityVerifier,
+  createClerkStaffSessionVerifier,
 } from "@lead-agent/integrations";
 import {
   createApplicationSessionLifecycle,
@@ -128,6 +129,14 @@ export const createApiFromEnvironment = (
   const oidcVerifier = createAuth0OidcIdentityVerifier(
     createAuth0OidcVerifierConfig({ audience: web.clientId, issuer: web.issuer }),
   );
+  const clerk =
+    environment["CLERK_ISSUER"] === undefined && environment["CLERK_SECRET_KEY"] === undefined
+      ? undefined
+      : createClerkStaffSessionVerifier({
+          issuer: requireEnvironment(environment, "CLERK_ISSUER"),
+          apiKey: requireEnvironment(environment, "CLERK_SECRET_KEY"),
+          staffOrigin: web.staffApplicationOrigin,
+        });
   const faultProfile = loadS22ConnectionFaultProfile(environment);
   const sessionConnectionProbe =
     faultProfile.state === "ready"
@@ -151,6 +160,7 @@ export const createApiFromEnvironment = (
       config: web,
       envelopeProtector: createBrowserAuthEnvelopeProtector(web.browserEnvelopeKey),
       identityResolver: identityRuntime,
+      ...(clerk === undefined ? {} : { clerk }),
       invitationAcceptance: {
         accept: async (input) => {
           const lifecycle = createMembershipLifecycle(membershipRuntime, targetProtector, {

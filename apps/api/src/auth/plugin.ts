@@ -6,6 +6,8 @@ import {
   OrganizationIdSchema,
   RequestIdSchema,
   StaffMeResponseSchema,
+  StaffClerkSessionInputSchema,
+  StaffClerkSessionNavigationSchema,
   StaffSignupInputSchema,
   StaffStepUpNavigationSchema,
   isSchemaValue,
@@ -15,6 +17,7 @@ import {
 import { requiresStaffBrowserMfa, type StaffWebAuthConfig } from "@lead-agent/config";
 import {
   BrowserOidcCallbackInvalidError,
+  type ClerkStaffSessionVerifier,
   type StaffBrowserOidcClient,
 } from "@lead-agent/integrations";
 import {
@@ -52,6 +55,7 @@ import {
   type ExternalIdentityResolver,
   type InvitationAcceptanceResult,
   type MembershipLifecycleAuditContext,
+  type SessionAuthenticationEvidence,
   type OidcIdentityVerifier,
   type ValidatedOidcIdentity,
   WidgetOriginInvalidError,
@@ -165,6 +169,7 @@ export type StaffAuthDependencies = Readonly<{
   config: StaffWebAuthConfig;
   envelopeProtector: BrowserAuthEnvelopeProtector;
   identityResolver: ExternalIdentityResolver;
+  clerk?: ClerkStaffSessionVerifier;
   invitationAcceptance: InvitationAcceptanceBoundary;
   oidcClient: StaffBrowserOidcClient;
   oidcVerifier: OidcIdentityVerifier;
@@ -746,6 +751,90 @@ const registerStaffAuth = async (
   });
 
   const signup = dependencies.signup;
+  const issueStaffSession = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    evidence: SessionAuthenticationEvidence,
+    now: Date,
+  ): Promise<void> => {
+    const previous = request.cookies[BROWSER_AUTH_COOKIE_NAMES.session];
+    if (previous !== undefined) {
+      try {
+        const credential = dependencies.envelopeProtector.openSession(previous, now);
+        await dependencies.sessions.revokeSession(credential.sessionToken);
+      } catch (error) {
+        if (!(error instanceof BrowserAuthenticationTokenInvalidError)) throw error;
+      }
+    }
+    const issued = await dependencies.sessions.createSession(evidence);
+    setApplicationCookies(reply, dependencies.envelopeProtector, issued, now);
+  };
+
+  const clerk = dependencies.clerk;
+  if (clerk !== undefined && signup !== undefined) {
+    api.post(STAFF_AUTH_PREFIX + "/clerk/session", { bodyLimit: 4096 }, async (request, reply) => {
+      rejectDuplicateSecurityCookies(request);
+      requireMutationBrowserProof(request, dependencies.config);
+      reply.header("cache-control", "no-store");
+      if (!isSchemaValue(StaffClerkSessionInputSchema, request.body))
+        throw new StaffSignupValidationError();
+      const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]+)$/u)?.[1];
+      if (token === undefined) throw new OidcCredentialInvalidError();
+      const proof = await clerk.verify(token);
+      const now = clock();
+      const age = now.getTime() - proof.authenticationTime.getTime();
+      if (
+        proof.verifiedEmailTarget === null ||
+        age < 0 ||
+        age >= BROWSER_AUTH_POLICY.normalLoginMaximumAgeSeconds * 1_000 ||
+        (requiresStaffBrowserMfa(dependencies.config, "login") &&
+          proof.authenticationLevel !== "mfa")
+      )
+        throw new OidcCredentialInvalidError();
+
+      let workspacePath = resolveSafeReturnPath(request.body.return_to, "/staff");
+      if (request.body.signup !== undefined) {
+        const workspaceId = await signup.registerFirstOwner({
+          audit: createAuditContext(request, now),
+          details: request.body.signup,
+          identity: proof.identity,
+        });
+        workspacePath = "/staff?organization=" + workspaceId;
+      }
+
+      let authentication: Awaited<ReturnType<typeof authenticateValidatedExternalIdentity>>;
+      try {
+        authentication = await authenticateValidatedExternalIdentity(
+          proof.identity,
+          dependencies.identityResolver,
+        );
+      } catch (error) {
+        if (error instanceof ExternalIdentityUnmappedError && request.body.signup === undefined) {
+          await reply.code(409).send({ code: "clinic_setup_required" });
+          return;
+        }
+        throw error;
+      }
+      if (
+        request.body.signup === undefined &&
+        (workspacePath === "/" || workspacePath === "/staff")
+      ) {
+        const workspaceId = await signup.resolveFirstOwnerWorkspace(proof.identity);
+        if (workspaceId !== null) workspacePath = "/staff?organization=" + workspaceId;
+      }
+      const navigation = { workspace_path: workspacePath };
+      if (!isSchemaValue(StaffClerkSessionNavigationSchema, navigation))
+        throw new TypeError("Invalid Clerk workspace navigation");
+      await issueStaffSession(
+        request,
+        reply,
+        createSessionAuthenticationEvidence(authentication, proof),
+        now,
+      );
+      await reply.send(navigation);
+    });
+  }
+
   if (signup !== undefined) {
     api.post(STAFF_AUTH_PREFIX + "/signup", { bodyLimit: 4096 }, async (request, reply) => {
       rejectDuplicateSecurityCookies(request);
@@ -924,17 +1013,7 @@ const registerStaffAuth = async (
         );
         setApplicationCookies(reply, dependencies.envelopeProtector, rotated, now);
       } else {
-        const previous = request.cookies[BROWSER_AUTH_COOKIE_NAMES.session];
-        if (previous !== undefined) {
-          try {
-            const credential = dependencies.envelopeProtector.openSession(previous, now);
-            await dependencies.sessions.revokeSession(credential.sessionToken);
-          } catch {
-            // Invalid prior browser material is replaced, never trusted or revived.
-          }
-        }
-        const issued = await dependencies.sessions.createSession(evidence);
-        setApplicationCookies(reply, dependencies.envelopeProtector, issued, now);
+        await issueStaffSession(request, reply, evidence, now);
       }
       await reply.redirect(returnPath, 303);
     } catch (error) {

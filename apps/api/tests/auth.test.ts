@@ -116,7 +116,7 @@ type FixtureControls = {
   verifiedEmail: string | null;
 };
 
-const createFixture = (stagingSimpleSignIn = false) => {
+const createFixture = (stagingSimpleSignIn = false, clerkEnabled = false) => {
   const controls: FixtureControls = {
     acceptedOrganizations: [],
     authorizationPurposes: [],
@@ -192,6 +192,18 @@ const createFixture = (stagingSimpleSignIn = false) => {
       Promise.resolve({ issuer: configuration.issuer, subject: "auth0|verified-subject" }),
   });
   const dependencies: StaffAuthDependencies = {
+    ...(clerkEnabled
+      ? {
+          clerk: {
+            verify: async () => ({
+              identity: await oidcVerifier.verify({ idToken: "fixture", expectedNonce: NONCE }),
+              verifiedEmailTarget: controls.verifiedEmail,
+              authenticationLevel: controls.authenticationLevel,
+              authenticationTime: NOW,
+            }),
+          },
+        }
+      : {}),
     authorizationResolver: {
       resolveCurrentMembership: (userId, organizationId) =>
         organizationId === ORGANIZATION_A
@@ -291,6 +303,77 @@ const finishSignup = async (fixture: ReturnType<typeof createFixture>) => {
 };
 
 describe("Clinic workspace signup", () => {
+  it("exchanges a verified Clerk session for the same application owner session", async () => {
+    const fixture = createFixture(true, true);
+    fixture.controls.identityUser = null;
+    fixture.controls.authenticationLevel = "single_factor";
+    try {
+      const request = {
+        method: "POST" as const,
+        url: "/v1/staff/auth/clerk/session",
+        headers: {
+          origin: STAFF_ORIGIN,
+          "sec-fetch-site": "same-origin",
+          authorization: "Bearer clerk.session.fixture",
+        },
+      };
+      const setup = await fixture.api.inject({ ...request, payload: {} });
+      expect(setup.statusCode).toBe(409);
+      expect(setup.json()).toEqual({ code: "clinic_setup_required" });
+      const signup = await fixture.api.inject({ ...request, payload: { signup: SIGNUP_DETAILS } });
+      expect(signup.statusCode).toBe(200);
+      expect(signup.json()).toEqual({ workspace_path: `/staff?organization=${ORGANIZATION_A}` });
+      expect(cookieValue(signup.headers, "__Host-lead-session")).not.toBe("");
+      const foreign = await fixture.api.inject({
+        method: "GET",
+        url: "/v1/staff/me",
+        headers: {
+          "x-organization-context": ORGANIZATION_B,
+          cookie: cookieHeader([
+            "__Host-lead-session",
+            cookieValue(signup.headers, "__Host-lead-session"),
+          ]),
+        },
+      });
+      expect(foreign.statusCode).toBe(403);
+      const signedIn = await fixture.api.inject({ ...request, payload: {} });
+      expect(signedIn.statusCode).toBe(200);
+      expect(signedIn.json()).toEqual(signup.json());
+      expect(fixture.controls.signupDetails).toEqual([SIGNUP_DETAILS]);
+    } finally {
+      await fixture.api.close();
+    }
+  });
+
+  it("denies Clerk onboarding without verified email or a trusted browser origin", async () => {
+    const fixture = createFixture(true, true);
+    fixture.controls.verifiedEmail = null;
+    try {
+      const request = {
+        method: "POST" as const,
+        url: "/v1/staff/auth/clerk/session",
+        payload: { signup: SIGNUP_DETAILS },
+      };
+      const headers = {
+        "sec-fetch-site": "same-origin",
+        authorization: "Bearer clerk.session.fixture",
+      };
+      const unverified = await fixture.api.inject({
+        ...request,
+        headers: { ...headers, origin: STAFF_ORIGIN },
+      });
+      expect(unverified.statusCode).toBe(401);
+      const foreign = await fixture.api.inject({
+        ...request,
+        headers: { ...headers, origin: "https://foreign.example.test" },
+      });
+      expect(foreign.statusCode).toBe(403);
+      expect(fixture.controls.signupDetails).toEqual([]);
+    } finally {
+      await fixture.api.close();
+    }
+  });
+
   it.each(["production", "staging"])("provisions and reopens the workspace in %s", async (mode) => {
     const staging = mode === "staging";
     const fixture = createFixture(staging);

@@ -11,6 +11,9 @@ export default async function StaffPage({
   return (
     <StaffWorkspace
       apiOrigin={process.env["NEXT_PUBLIC_API_ORIGIN"] ?? ""}
+      clerkSignInEnabled={Boolean(
+        process.env["CLERK_PUBLISHABLE_KEY"] && process.env["CLERK_SECRET_KEY"],
+      )}
       initialAuthRecovery={readStaffAuthRecovery(query["auth"])}
       initialInstagramResult={readInstagramCallbackResult(query["integration"], query["result"])}
       initialOrganization={typeof organization === "string" ? organization : null}

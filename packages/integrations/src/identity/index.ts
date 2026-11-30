@@ -8,3 +8,7 @@ export {
   type BrowserOidcCallbackEvidence,
   type StaffBrowserOidcClient,
 } from "./auth0-browser.js";
+export {
+  createClerkStaffSessionVerifier,
+  type ClerkStaffSessionVerifier,
+} from "./clerk-staff-session.js";

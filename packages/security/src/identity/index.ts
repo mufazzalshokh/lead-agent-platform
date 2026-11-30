@@ -11,7 +11,7 @@ export type {
   ValidatedOidcIdentity,
   VerifiedOidcIdentityEvidence,
 } from "./contracts.js";
-export { createOidcIdentityVerifier } from "./contracts.js";
+export { createOidcIdentityVerifier, restoreValidatedOidcIdentity } from "./contracts.js";
 export {
   ExternalIdentityDeniedError,
   ExternalIdentityUnmappedError,

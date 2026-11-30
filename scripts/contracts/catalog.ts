@@ -104,6 +104,8 @@ export const PUBLIC_STATIC_SCHEMA_NAMES = {
     "StaffAppointmentConfirmationResponseSchema",
     "StaffStepUpNavigationSchema",
     "StaffSignupInputSchema",
+    "StaffClerkSessionInputSchema",
+    "StaffClerkSessionNavigationSchema",
     "StaffAssignHandoffInputSchema",
     "ApiErrorCodeSchema",
     "ValidationIssueSchema",

@@ -1,8 +1,11 @@
+import { redirect } from "next/navigation";
+
 import { ClinicSignupForm } from "./ClinicSignupForm";
 
 export default async function SignupPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<{ result?: string | string[] }> }>) {
+  if (process.env["CLERK_PUBLISHABLE_KEY"] && process.env["CLERK_SECRET_KEY"]) redirect("/sign-in");
   const { result } = await searchParams;
   const message =
     result === "verify-email"

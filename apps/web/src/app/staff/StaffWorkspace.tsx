@@ -134,11 +134,13 @@ const messageClass = (message: RecordValue): string => {
 
 export function StaffWorkspace({
   apiOrigin,
+  clerkSignInEnabled = false,
   initialAuthRecovery,
   initialInstagramResult,
   initialOrganization,
 }: Readonly<{
   apiOrigin: string;
+  clerkSignInEnabled?: boolean;
   initialAuthRecovery: StaffAuthRecovery | null;
   initialInstagramResult: InstagramCallbackResult | null;
   initialOrganization: string | null;
@@ -247,6 +249,10 @@ export function StaffWorkspace({
     detailError,
   } = work;
   const loading = authState === "checking" || work.loading;
+  const clerkSignInPath =
+    organizationId === null
+      ? "/sign-in"
+      : `/sign-in?organization=${encodeURIComponent(organizationId)}`;
   const error = workspaceError ?? work.listError;
   const loadInbox = useCallback(
     async (cursor?: string, append = false) => {
@@ -490,7 +496,11 @@ export function StaffWorkspace({
           </p>
           <a
             className="primary-button"
-            href={`${apiOrigin}${buildStaffSignInPath(organizationId, authRecovery)}`}
+            href={
+              clerkSignInEnabled
+                ? clerkSignInPath
+                : `${apiOrigin}${buildStaffSignInPath(organizationId, authRecovery)}`
+            }
           >
             Sign in securely
           </a>
@@ -512,7 +522,15 @@ export function StaffWorkspace({
               Create a clinic workspace
             </a>
             <p>
-              <a href={`${apiOrigin}${buildStaffSignInPath(null, null)}`}>Sign in securely</a>
+              <a
+                href={
+                  clerkSignInEnabled
+                    ? clerkSignInPath
+                    : `${apiOrigin}${buildStaffSignInPath(null, null)}`
+                }
+              >
+                Sign in securely
+              </a>
             </p>
           </section>
         </main>
@@ -524,6 +542,11 @@ export function StaffWorkspace({
           <p className="eyebrow">Workspace access</p>
           <h1>Open your organization’s staff link.</h1>
           <p>Your current membership must be active. A workspace selector never grants access.</p>
+          {clerkSignInEnabled && initialAuthRecovery === "denied" ? (
+            <a className="primary-button" href={clerkSignInPath}>
+              Open sign-in
+            </a>
+          ) : null}
         </section>
       </main>
     );

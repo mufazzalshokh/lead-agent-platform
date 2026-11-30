@@ -18,3 +18,16 @@ export const StaffSignupInputSchema = Type.Object(
 );
 
 export type StaffSignupInput = Type.Static<typeof StaffSignupInputSchema>;
+
+export const StaffClerkSessionInputSchema = Type.Object(
+  {
+    return_to: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
+    signup: Type.Optional(embedSchemaAs<StaffSignupInput>(StaffSignupInputSchema)),
+  },
+  { $id: "StaffClerkSessionInput.v1", additionalProperties: false },
+);
+
+export const StaffClerkSessionNavigationSchema = Type.Object(
+  { workspace_path: Type.String({ minLength: 1, maxLength: 2048, pattern: "^/(?!/)" }) },
+  { $id: "StaffClerkSessionNavigation.v1", additionalProperties: false },
+);
