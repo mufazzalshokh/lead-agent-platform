@@ -489,7 +489,7 @@ jobs:
             [[ -z "$TF_VAR_runtime_migration_head" || ( "$TF_VAR_migration_head" == "0033_first_owner_signup" && "$TF_VAR_runtime_migration_head" == "0032_s22_widget_recovery" ) ]]
             [[ -z "$S22_MIGRATOR_EXECUTION_ID" || "$S22_MIGRATOR_EXECUTION_ID" =~ ^lead-agent-staging-migrator-[a-z0-9]+$ ]]
           fi
-          if [[ "$S22_AUTH_CALLBACK_REQUEST_ID" == owner-workspace:* ]]; then
+          if [[ "${S22_AUTH_CALLBACK_REQUEST_ID:-}" == owner-workspace:* ]]; then
             [[ "$ACTION" == "plan" && "$PHASE" == "migration-validate" ]]
             [[ "$TF_VAR_migration_head" == "0033_first_owner_signup" && -z "$TF_VAR_runtime_migration_head" ]]
             [[ -z "$S22_MIGRATOR_EXECUTION_ID" ]]
