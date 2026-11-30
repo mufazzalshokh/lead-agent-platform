@@ -161,6 +161,33 @@ test("validates pinned Cloud Run task status and emits only the approved databas
       message: /^S22V094/u,
     },
   );
+  const workspaceId = "0193f1a8-7f65-7c28-a434-a10796c46254";
+  const ownerExpectation = { ...expected, freshOwnerWorkspaceId: workspaceId };
+  const ownerTasks = structuredClone(tasks);
+  ownerTasks.tasks[0].containers[0].env.push({
+    name: "S22_VALIDATOR_FRESH_OWNER_WORKSPACE_ID",
+    value: workspaceId,
+  });
+  const ownerReceipt = databaseValidatorReceipt(fixture, ownerTasks, ownerExpectation);
+  assert.equal(ownerReceipt.workspace_id, workspaceId);
+  assert.equal(ownerReceipt.owner_sign_in, "active_and_resolvable");
+  assert.throws(() => databaseValidatorReceipt(fixture, ownerTasks, expected), {
+    message: /^S22V093/u,
+  });
+  const failedOwner = {
+    ...fixture,
+    succeededCount: 0,
+    failedCount: 1,
+    conditions: [{ type: "Completed", state: "CONDITION_FAILED" }],
+  };
+  ownerTasks.tasks[0].lastAttemptResult = { exitCode: 71 };
+  const denial = databaseValidatorReceipt(failedOwner, ownerTasks, ownerExpectation);
+  assert.equal(denial.outcome, "FAIL");
+  assert.equal(denial.owner_sign_in, "identity_inactive");
+  ownerTasks.tasks[0].lastAttemptResult = { exitCode: 1 };
+  assert.throws(() => databaseValidatorReceipt(failedOwner, ownerTasks, ownerExpectation), {
+    message: /^S22V095/u,
+  });
   const schemaHead = "0032_s22_widget_recovery";
   const baseline = { ...expected, schemaHead };
   assert.throws(() => databaseValidatorReceipt(fixture, tasks, baseline), { message: /^S22V093/u });
@@ -202,6 +229,54 @@ test("validates pinned Cloud Run task status and emits only the approved databas
   assert.ok(
     workflow.indexOf("Reverify the installed migrator") <
       workflow.indexOf("Execute one-shot migrator"),
+  );
+});
+test("fresh-owner probe reads one registration and resolves it through the staging auth role", async () => {
+  const workspaceId = "0193f1a8-7f65-7c28-a434-a10796c46254";
+  const identity = {
+    issuer: "https://issuer.example/",
+    subject: "auth0|fixture",
+    user_id: "fixture-user",
+  };
+  const queries = [];
+  const closed = [];
+  class Pool {
+    constructor(options) {
+      this.connection = options.connectionString;
+    }
+    async query(sql, params) {
+      queries.push({ connection: this.connection, sql, params });
+      if (sql.includes("current_database()")) {
+        return {
+          rows: [{ name: "lead_agent_staging", read_only: true, role_name: this.connection }],
+        };
+      }
+      if (sql.includes("app.first_owner_registrations")) return { rowCount: 1, rows: [identity] };
+      if (sql.includes("app.resolve_external_identity")) {
+        return { rows: [{ resolution_state: "authenticated", user_id: identity.user_id }] };
+      }
+      assert.match(sql, /app\.register_first_owner\([\s\S]*null, null/u);
+      return { rows: [{ workspace_id: workspaceId }] };
+    }
+    async end() {
+      closed.push(this.connection);
+    }
+  }
+  const inspect = runInNewContext(
+    `${validator.split("const main = async () => {")[0]}\ninspectFreshOwnerWorkspace`,
+    {
+      process: {
+        env: { MIGRATION_DATABASE_URL: "postgres", AUTH_DATABASE_URL: "lead_agent_auth" },
+      },
+    },
+  );
+  assert.equal(await inspect(workspaceId, Pool, (value) => value), 0);
+  assert.deepEqual(closed, ["postgres", "lead_agent_auth"]);
+  assert.ok(queries.every(({ sql }) => sql.startsWith("select")));
+  assert.deepEqual(Array.from(queries[1].params), [workspaceId]);
+  assert.deepEqual(
+    queries.slice(3).map(({ connection }) => connection),
+    ["lead_agent_auth", "lead_agent_auth"],
   );
 });
 test("upgrade preflight inventories existing versions and initial setup still requires zero", () => {

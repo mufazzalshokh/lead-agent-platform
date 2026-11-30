@@ -163,7 +163,7 @@ on:
         required: false
         type: string
       auth_callback_request_id:
-        description: Public request ID for sanitized callback diagnostics; use instagram:req-ID for Instagram
+        description: Callback request ID, or owner-workspace:<UUID> for read-only owner validation
         required: false
         type: string
 
@@ -488,6 +488,14 @@ jobs:
             [[ "$TF_VAR_migrator_image" =~ ^me-central1-docker\.pkg\.dev/lead-agent-stg-739284/lead-agent/migrator@sha256:[0-9a-f]{64}$ ]]
             [[ -z "$TF_VAR_runtime_migration_head" || ( "$TF_VAR_migration_head" == "0033_first_owner_signup" && "$TF_VAR_runtime_migration_head" == "0032_s22_widget_recovery" ) ]]
             [[ -z "$S22_MIGRATOR_EXECUTION_ID" || "$S22_MIGRATOR_EXECUTION_ID" =~ ^lead-agent-staging-migrator-[a-z0-9]+$ ]]
+          fi
+          if [[ "$S22_AUTH_CALLBACK_REQUEST_ID" == owner-workspace:* ]]; then
+            [[ "$ACTION" == "plan" && "$PHASE" == "migration-validate" ]]
+            [[ "$TF_VAR_migration_head" == "0033_first_owner_signup" && -z "$TF_VAR_runtime_migration_head" ]]
+            [[ -z "$S22_MIGRATOR_EXECUTION_ID" ]]
+            WORKSPACE_ID="${S22_AUTH_CALLBACK_REQUEST_ID#owner-workspace:}"
+            [[ "$WORKSPACE_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
+            echo "S22_VALIDATOR_FRESH_OWNER_WORKSPACE_ID=$WORKSPACE_ID" >> "$GITHUB_ENV"
           fi
           if [[ "$PHASE" == "owner-workspace-bootstrap" ]]; then
             [[ "$ACTION" == "apply" ]]
@@ -5683,17 +5691,21 @@ jobs:
           fi
           VALIDATOR_GZIP_B64="$(gzip -n -c "$VALIDATOR" | base64 -w0)"
           [[ "${#VALIDATOR_GZIP_B64}" -lt 32000 ]]
+          VALIDATOR_ENV="S22_VALIDATOR_GZIP_B64=$VALIDATOR_GZIP_B64,S22_VALIDATOR_SCHEMA_HEAD=$S22_VALIDATOR_SCHEMA_HEAD"
+          if [[ -n "${S22_VALIDATOR_FRESH_OWNER_WORKSPACE_ID:-}" ]]; then
+            VALIDATOR_ENV+=",S22_VALIDATOR_FRESH_OWNER_WORKSPACE_ID=$S22_VALIDATOR_FRESH_OWNER_WORKSPACE_ID"
+          fi
           if ! EXECUTION_ID="$(gcloud run jobs execute lead-agent-staging-migrator \
             --project="$PROJECT_ID" \
             --region=me-central1 \
             --args='^|^--input-type=module|-e|eval((await import("node:zlib")).gunzipSync(Buffer.from(process.env.S22_VALIDATOR_GZIP_B64,"base64")).toString())' \
-            --update-env-vars="S22_VALIDATOR_GZIP_B64=$VALIDATOR_GZIP_B64,S22_VALIDATOR_SCHEMA_HEAD=$S22_VALIDATOR_SCHEMA_HEAD" \
+            --update-env-vars="$VALIDATOR_ENV" \
             --format='value(metadata.name)')" || ! [[ "$EXECUTION_ID" =~ ^lead-agent-staging-migrator-[a-z0-9]+$ ]]; then
             EXECUTION_ID=""
             failure_receipt validator_execution_launch S22V098_VALIDATOR_LAUNCH
             exit 1
           fi
-          unset VALIDATOR_GZIP_B64
+          unset VALIDATOR_GZIP_B64 VALIDATOR_ENV
           echo "validator_execution_id=$EXECUTION_ID"
 
           ACCESS_TOKEN="$(gcloud auth print-access-token)"

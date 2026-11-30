@@ -139,6 +139,67 @@ const migrationProfile = (head) => {
   return { head, count };
 };
 
+const inspectFreshOwnerWorkspace = async (workspaceId, Pool, readOnlyConnectionString) => {
+  const readOnly = async (key, expectedRole, inspect) => {
+    const pool = new Pool({
+      application_name: "lead-agent-staging-fresh-owner-validator",
+      connectionString: readOnlyConnectionString(required(key)),
+      connectionTimeoutMillis: 15_000,
+      max: 1,
+      query_timeout: 15_000,
+    });
+    try {
+      const {
+        rows: [database],
+      } = await pool.query(
+        `select current_user as role_name, current_database() as name,
+                current_setting('transaction_read_only') = 'on' as read_only`,
+      );
+      if (
+        database?.name !== "lead_agent_staging" ||
+        database.read_only !== true ||
+        (expectedRole !== null && database.role_name !== expectedRole)
+      )
+        throw new Error("Fresh owner probe requires a read-only staging connection");
+      return await inspect(pool);
+    } finally {
+      await pool.end();
+    }
+  };
+  const stored = await readOnly("MIGRATION_DATABASE_URL", null, async (pool) => {
+    const result = await pool.query(
+      `select identity.issuer, identity.subject, identity.user_id::text as user_id
+         from app.first_owner_registrations as registration
+         join public.external_identities as identity on identity.id = registration.external_identity_id
+        where registration.organization_id = $1::uuid`,
+      [workspaceId],
+    );
+    return result.rowCount === 1 ? result.rows[0] : null;
+  });
+  if (stored === null) return 70;
+  return readOnly("AUTH_DATABASE_URL", "lead_agent_auth", async (pool) => {
+    const identity = [stored.issuer, stored.subject];
+    const {
+      rows: [account],
+    } = await pool.query(
+      `select resolution_state, user_id::text as user_id
+         from app.resolve_external_identity($1::varchar, $2::varchar)`,
+      identity,
+    );
+    if (account?.resolution_state === "denied") return 71;
+    if (account?.resolution_state !== "authenticated" || account.user_id !== stored.user_id)
+      return 72;
+    const {
+      rows: [owner],
+    } = await pool.query(
+      `select app.register_first_owner($1::varchar, $2::varchar, null, null, null,
+                  null, null, null, null, null, null, null)::text as workspace_id`,
+      identity,
+    );
+    return owner?.workspace_id === workspaceId ? 0 : 73;
+  });
+};
+
 const main = async () => {
   const packaged = migrationProfile(required("DEPLOYMENT_MIGRATION_HEAD"));
   const profile = migrationProfile(process.env.S22_VALIDATOR_SCHEMA_HEAD ?? packaged.head);
@@ -161,6 +222,21 @@ const main = async () => {
     url.searchParams.set("options", "-c default_transaction_read_only=on");
     return url.toString();
   };
+
+  const workspaceId = process.env.S22_VALIDATOR_FRESH_OWNER_WORKSPACE_ID;
+  if (workspaceId !== undefined) {
+    if (
+      profile.head !== "0033_first_owner_signup" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(workspaceId)
+    )
+      throw new Error("Unapproved fresh owner workspace scope");
+    process.exitCode = await inspectFreshOwnerWorkspace(
+      workspaceId,
+      Pool,
+      readOnlyConnectionString,
+    );
+    return;
+  }
 
   const pools = [];
   const rolePools = new Map();

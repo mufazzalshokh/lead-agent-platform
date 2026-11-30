@@ -61,6 +61,11 @@ script even when the execution reports the Linux platform digest instead.
 Cloud Logging and IAM changes are unnecessary for this verification.
 Use `migrator_execution_id` with `migration-validate` to recheck an existing
 execution when its receipt needs recovery.
+For a denied fresh-owner sign-in, use `migration-validate` with
+`auth_callback_request_id=owner-workspace:<UUID>` and schema head `0033`. This
+checks one stored registration through the live auth role in read-only mode.
+The receipt records whether the stored identity resolves and still owns the
+workspace. The actual denied callback identity requires separate evidence.
 Use the same candidate images for the subsequent `full` plan. Its migrator
 must be a no-op and the plan must preserve the AI journey mode and capacity.
 The application apply requires its own owner-approved saved plan. Verify Auth0
