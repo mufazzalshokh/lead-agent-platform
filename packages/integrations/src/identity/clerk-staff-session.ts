@@ -124,7 +124,8 @@ export const createClerkStaffSessionVerifier = (
         factors.length !== 2
       )
         throw new OidcCredentialInvalidError();
-      const [passwordAge, secondFactorAge]: unknown[] = factors;
+      const factorAges: readonly unknown[] = factors;
+      const [passwordAge, secondFactorAge] = factorAges;
       if (
         typeof passwordAge !== "number" ||
         !Number.isSafeInteger(passwordAge) ||

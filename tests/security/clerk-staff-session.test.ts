@@ -49,7 +49,7 @@ const verifier = (profile: Readonly<Record<string, unknown>>) =>
     {
       clock: () => now,
       fetch: (input, init) => {
-        const url = String(input);
+        const { url } = new Request(input);
         if (url === issuer + "/.well-known/jwks.json") {
           expect(new Headers(init?.headers).get("authorization")).toBeNull();
           return Promise.resolve(Response.json({ keys: [jwk] }));
