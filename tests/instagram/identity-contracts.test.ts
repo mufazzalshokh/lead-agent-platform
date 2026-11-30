@@ -77,6 +77,8 @@ describe("Instagram additive identity/event version compatibility", () => {
       "StaffAssignHandoffInputSchema",
       "WidgetPhoneChoiceInputSchema",
       "StaffSignupInputSchema",
+      "StaffClerkSessionInputSchema",
+      "StaffClerkSessionNavigationSchema",
     ]);
     const legacy = buildContractSnapshot().contracts.filter(
       (contract) =>
