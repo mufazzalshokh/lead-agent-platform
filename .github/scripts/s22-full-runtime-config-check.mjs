@@ -328,6 +328,49 @@ export function verifyFullRuntimeConfiguration(plan, providerSchema) {
   return { managedResources: managed, changedResources: changed };
 }
 
+// Provisioning the Clerk key container must be independent of runtime rollouts.
+export function verifyClerkSecretPlan(plan, providerSchema, expectedIssuer) {
+  const variables = plan.variables;
+  requireSafe(
+    typeof expectedIssuer === "string" &&
+      /^https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.clerk\.accounts\.dev$/u.test(
+        expectedIssuer,
+      ) &&
+      variables?.clerk_staff_preview?.value?.issuer === expectedIssuer &&
+      variables.region?.value === "me-central1" &&
+      Array.isArray(plan.resource_changes),
+  );
+  const schemas =
+    providerSchema.provider_schemas?.["registry.terraform.io/hashicorp/google"]?.resource_schemas;
+  const creates = new Set();
+  for (const resource of plan.resource_changes) {
+    const change = resource.change;
+    if (JSON.stringify(change.actions) === '["no-op"]') continue;
+    if (resource.mode === "data") {
+      requireSafe(
+        resource.address === "data.google_project.staging" &&
+          JSON.stringify(change.actions) === '["read"]',
+      );
+      continue;
+    }
+    requireSafe(
+      resource.mode === "managed" &&
+        resource.provider_name === "registry.terraform.io/hashicorp/google" &&
+        !creates.has(resource.address) &&
+        JSON.stringify(change.actions) === '["create"]' &&
+        schemas?.[resource.type]?.block !== undefined,
+    );
+    verifyClerkSecretCreation(
+      resource,
+      configuration(change.after, schemas[resource.type].block, change.after_unknown),
+      variables,
+    );
+    creates.add(resource.address);
+  }
+  requireSafe(creates.size === 3);
+  return { managedResources: creates.size, changedResources: 0 };
+}
+
 // Migration-first preparation must leave every other managed configuration intact.
 export function verifyMigratorConfiguration(plan, providerSchema) {
   requireSafe(Array.isArray(plan.resource_changes) && plan.variables !== null);
@@ -376,16 +419,27 @@ export function verifyMigratorConfiguration(plan, providerSchema) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    requireSafe(process.argv[4] === undefined || process.argv[4] === "migrator");
-    const verify =
-      process.argv[4] === "migrator" ? verifyMigratorConfiguration : verifyFullRuntimeConfiguration;
-    const result = verify(
-      JSON.parse(readFileSync(process.argv[2], "utf8")),
-      JSON.parse(readFileSync(process.argv[3], "utf8")),
+    requireSafe(
+      process.argv[4] === undefined || ["migrator", "clerk-secret"].includes(process.argv[4]),
     );
-    console.log(`full_runtime_configuration_verified=${result.managedResources}`);
-    console.log("full_runtime_configurable_unknowns=NONE");
-    console.log("full_runtime_unreviewed_configuration_changes=NONE");
+    const plan = JSON.parse(readFileSync(process.argv[2], "utf8"));
+    const schema = JSON.parse(readFileSync(process.argv[3], "utf8"));
+    if (process.argv[4] === "clerk-secret") {
+      const preview = JSON.parse(process.env.TF_VAR_clerk_staff_preview ?? "null");
+      requireSafe(preview != null && preview.secret_version == null);
+      const result = verifyClerkSecretPlan(plan, schema, preview.issuer);
+      console.log(`clerk_secret_plan_creates=${result.managedResources}`);
+      console.log("clerk_secret_runtime_changes=0");
+    } else {
+      const verify =
+        process.argv[4] === "migrator"
+          ? verifyMigratorConfiguration
+          : verifyFullRuntimeConfiguration;
+      const result = verify(plan, schema);
+      console.log(`full_runtime_configuration_verified=${result.managedResources}`);
+      console.log("full_runtime_configurable_unknowns=NONE");
+      console.log("full_runtime_unreviewed_configuration_changes=NONE");
+    }
   } catch {
     console.error("S22_FULL_RUNTIME_CONFIGURATION_DENIED");
     process.exitCode = 1;

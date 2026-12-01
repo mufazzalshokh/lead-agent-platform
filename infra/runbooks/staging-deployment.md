@@ -114,9 +114,10 @@ application creates versions through `CredentialSecretStore`.
 
 Set the staging environment variable `STAGING_CLERK_STAFF_PREVIEW` to a JSON object
 with the claimed development `issuer`, such as
-`{"issuer":"https://example.clerk.accounts.dev"}`. A reviewed `full` saved plan can
-create `lead-agent-staging-clerk-staff-secret-key` and grant the staging API and Web
-service accounts access to that one secret. The Terraform plan carries the secret
+`{"issuer":"https://example.clerk.accounts.dev"}`. Use `phase=clerk-secret` to
+plan provisioning `lead-agent-staging-clerk-staff-secret-key` and grant the staging
+API and Web service accounts access to that one secret. The reviewed plan has three
+creates and no service revisions. The Terraform plan carries the secret
 reference. Load a development key version through the same owner-controlled process
 described above.
 

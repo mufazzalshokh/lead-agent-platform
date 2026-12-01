@@ -50,6 +50,7 @@ on:
           - telegram-verify-access-remove
           - owner-workspace-bootstrap
           - owner-workspace-verify
+          - clerk-secret
           - acceptance-inventory
           - booking-evidence
           - widget-evidence
@@ -514,6 +515,13 @@ jobs:
             [[ -z "$PLAN_RUN_ID" ]]
             [[ -z "$APPROVED_PLAN_SHA256" ]]
           fi
+          if [[ "$PHASE" == "clerk-secret" ]]; then
+            [[ "$TF_VAR_project_id" == "lead-agent-stg-739284" && "$TF_VAR_region" == "me-central1" ]]
+            jq -e 'type == "object" and (.secret_version == null) and (.issuer | test("^https://[a-z0-9-]+\\.clerk\\.accounts\\.dev$"))' <<< "$TF_VAR_clerk_staff_preview" > /dev/null
+            if [[ "$ACTION" == "apply" ]]; then
+              [[ "$APPROVED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            fi
+          fi
           if [[ "$PHASE" == "runtime-preflight" ]]; then
             [[ "$ACTION" == "plan" ]]
           fi
@@ -757,6 +765,7 @@ jobs:
             telegram-verify-access-remove)
               SQL_POLICY=ALWAYS
               ;;
+            clerk-secret) ;;
             full)
               DEPLOY_RUNTIME=true
               PREPARE_MIGRATION=true
@@ -2053,8 +2062,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          terraform plan -lock-timeout=5m -out=s22.tfplan
+          TARGETS=()
+          if [[ "$S22_PHASE" == "clerk-secret" ]]; then
+            TARGETS+=(-target=google_secret_manager_secret.clerk_staff_preview)
+            TARGETS+=(-target=google_secret_manager_secret_iam_member.clerk_staff_preview)
+          fi
+          terraform plan -lock-timeout=5m "${TARGETS[@]}" -out=s22.tfplan
           sha256sum s22.tfplan > s22.tfplan.sha256
+
+      - name: Verify Clerk key provisioning plan
+        if: env.S22_PHASE == 'clerk-secret' && env.S22_ACTION == 'plan'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash .github/scripts/s22-full-runtime-plan-check.sh infra/deploy/gcp/staging/s22.tfplan clerk-secret
+          echo "clerk_secret_plan_sha256=$(awk '{print $1}' infra/deploy/gcp/staging/s22.tfplan.sha256)"
 
       - name: Verify monitoring-only plan safety
         if: env.S22_PHASE == 'monitoring-policy' && env.S22_ACTION == 'plan'
@@ -3326,6 +3348,15 @@ jobs:
           bash .github/scripts/s22-full-runtime-plan-check.sh \
             infra/deploy/gcp/staging/s22.tfplan
 
+      - name: Verify exact Clerk key provisioning approval boundary
+        if: env.S22_PHASE == 'clerk-secret' && env.S22_ACTION == 'apply'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTUAL_PLAN_SHA256="$(sha256sum infra/deploy/gcp/staging/s22.tfplan | awk '{print $1}')"
+          [[ "$ACTUAL_PLAN_SHA256" == "$S22_APPROVED_PLAN_SHA256" ]]
+          bash .github/scripts/s22-full-runtime-plan-check.sh infra/deploy/gcp/staging/s22.tfplan clerk-secret
+
       - name: Verify exact monitoring approval boundary
         if: env.S22_PHASE == 'monitoring-policy' && env.S22_ACTION == 'apply'
         shell: bash
@@ -3812,6 +3843,16 @@ jobs:
         if: env.S22_PHASE != 'connection-fault-enable' && env.S22_PHASE != 'connection-fault-remove' && env.S22_PHASE != 'bootstrap-iam' && env.S22_PHASE != 'bootstrap-log-viewer' && env.S22_PHASE != 'bootstrap-log-viewer-remove' && env.S22_PHASE != 'cloud-sql-phase-b' && env.S22_PHASE != 'migration-resume' && env.S22_PHASE != 'instagram-verify-access' && env.S22_PHASE != 'instagram-verify-access-remove' && env.S22_PHASE != 'telegram-verify-access' && env.S22_PHASE != 'telegram-verify-access-remove' && env.S22_PHASE != 'owner-workspace-bootstrap' && env.S22_ACTION == 'apply'
         working-directory: infra/deploy/gcp/staging
         run: terraform apply -lock-timeout=5m -auto-approve s22.tfplan
+
+      - name: Verify Clerk key provisioning convergence
+        if: env.S22_PHASE == 'clerk-secret' && env.S22_ACTION == 'apply'
+        working-directory: infra/deploy/gcp/staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform plan -detailed-exitcode -lock-timeout=5m \
+            -target=google_secret_manager_secret.clerk_staff_preview \
+            -target=google_secret_manager_secret_iam_member.clerk_staff_preview
 
       - name: Verify default-off connection-fault code convergence
         if: env.S22_PHASE == 'connection-fault-code' && env.S22_ACTION == 'apply'
@@ -5786,7 +5827,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record deployment provenance
-        if: env.S22_PHASE != 'connection-fault-enable' && env.S22_PHASE != 'connection-fault-remove' && env.S22_PHASE != 'connection-fault-code' && env.S22_PHASE != 'monitoring-policy' && env.S22_PHASE != 'bootstrap-iam' && env.S22_PHASE != 'bootstrap-log-viewer' && env.S22_PHASE != 'bootstrap-log-viewer-remove' && env.S22_PHASE != 'foundation' && env.S22_PHASE != 'cloud-sql-start' && env.S22_PHASE != 'cloud-sql-phase-b' && env.S22_PHASE != 'instagram-verify-access' && env.S22_PHASE != 'instagram-verify-access-remove' && env.S22_PHASE != 'telegram-verify-access' && env.S22_PHASE != 'telegram-verify-access-remove' && env.S22_PHASE != 'owner-workspace-bootstrap' && env.S22_ACTION == 'apply'
+        if: env.S22_PHASE != 'clerk-secret' && env.S22_PHASE != 'connection-fault-enable' && env.S22_PHASE != 'connection-fault-remove' && env.S22_PHASE != 'connection-fault-code' && env.S22_PHASE != 'monitoring-policy' && env.S22_PHASE != 'bootstrap-iam' && env.S22_PHASE != 'bootstrap-log-viewer' && env.S22_PHASE != 'bootstrap-log-viewer-remove' && env.S22_PHASE != 'foundation' && env.S22_PHASE != 'cloud-sql-start' && env.S22_PHASE != 'cloud-sql-phase-b' && env.S22_PHASE != 'instagram-verify-access' && env.S22_PHASE != 'instagram-verify-access-remove' && env.S22_PHASE != 'telegram-verify-access' && env.S22_PHASE != 'telegram-verify-access-remove' && env.S22_PHASE != 'owner-workspace-bootstrap' && env.S22_ACTION == 'apply'
         env:
           API_IMAGE: ${{ inputs.api_image }}
           DEPLOYED_AT: ${{ inputs.deployment_timestamp }}

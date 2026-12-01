@@ -11,6 +11,12 @@ trap 'rm -f "$PLAN_JSON" "$PROVIDER_SCHEMA"' EXIT
 
 terraform -chdir="$PLAN_DIRECTORY" show -json "$PLAN_FILENAME" > "$PLAN_JSON"
 
+if [[ "${2:-}" == "clerk-secret" ]]; then
+  terraform -chdir="$PLAN_DIRECTORY" providers schema -json > "$PROVIDER_SCHEMA"
+  node "$(dirname "${BASH_SOURCE[0]}")/s22-full-runtime-config-check.mjs" "$PLAN_JSON" "$PROVIDER_SCHEMA" clerk-secret
+  exit 0
+fi
+
 jq -e --arg project "$TF_VAR_project_id" --arg region "$TF_VAR_region" \
   --arg commit "$TF_VAR_git_commit_sha" --arg timestamp "$TF_VAR_deployment_timestamp" \
   --arg api_image "$TF_VAR_api_image" --arg web_image "$TF_VAR_web_image" \

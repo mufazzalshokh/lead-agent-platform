@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
+  verifyClerkSecretPlan,
   verifyFullRuntimeConfiguration,
   verifyMigratorConfiguration,
 } from "./s22-full-runtime-config-check.mjs";
@@ -311,6 +312,22 @@ test("allows only initial provisioning for the two private Clerk secret readers"
     ),
   );
   assert.equal(verifyFullRuntimeConfiguration(plan, schema).changedResources, 3);
+  const secretOnly = structuredClone(plan);
+  secretOnly.resource_changes = secretOnly.resource_changes.filter(
+    ({ change }) => change.actions[0] !== "update",
+  );
+  assert.deepEqual(verifyClerkSecretPlan(secretOnly, schema, clerkPreviewIssuer), {
+    managedResources: 3,
+    changedResources: 0,
+  });
+  assert.throws(
+    () => verifyClerkSecretPlan(plan, schema, clerkPreviewIssuer),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  assert.throws(
+    () => verifyClerkSecretPlan(secretOnly, schema, "https://wrong.clerk.accounts.dev"),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
   plan.resource_changes.at(-1).change.after.member = "allUsers";
   denied(plan);
 });
