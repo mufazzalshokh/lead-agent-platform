@@ -401,6 +401,59 @@ export function verifyClerkSecretPlan(plan, providerSchema, expectedIssuer) {
   return { managedResources: creates.size, changedResources: 0 };
 }
 
+export function verifyClerkPreviewPlan(plan, providerSchema, expectedPreview) {
+  const variables = plan.variables;
+  const preview = variables?.clerk_staff_preview?.value;
+  requireSafe(
+    Array.isArray(plan.resource_changes) &&
+      typeof expectedPreview?.issuer === "string" &&
+      /^https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.clerk\.accounts\.dev$/u.test(
+        expectedPreview.issuer,
+      ) &&
+      preview?.issuer === expectedPreview.issuer &&
+      (preview.secret_version ?? null) === (expectedPreview.secret_version ?? null) &&
+      (preview.secret_version == null || validSecretVersion(preview.secret_version)) &&
+      variables.project_id?.value === "lead-agent-stg-739284" &&
+      variables.region?.value === "me-central1" &&
+      variables.migration_head?.value === "0033_first_owner_signup",
+  );
+  const block =
+    providerSchema.provider_schemas?.["registry.terraform.io/hashicorp/google"]?.resource_schemas
+      ?.google_cloud_run_v2_service?.block;
+  requireSafe(block !== undefined);
+  const changed = new Set();
+  for (const resource of plan.resource_changes) {
+    const change = resource.change;
+    if (JSON.stringify(change.actions) === '["no-op"]') continue;
+    if (resource.mode === "data") {
+      requireSafe(
+        resource.address === "data.google_project.staging" &&
+          JSON.stringify(change.actions) === '["read"]',
+      );
+      continue;
+    }
+    const workload = runtimeAddresses.get(resource.address);
+    requireSafe(
+      resource.mode === "managed" &&
+        resource.type === "google_cloud_run_v2_service" &&
+        resource.provider_name === "registry.terraform.io/hashicorp/google" &&
+        (workload === "api" || workload === "web") &&
+        !changed.has(workload) &&
+        JSON.stringify(change.actions) === '["update"]' &&
+        (change.replace_paths ?? []).length === 0,
+    );
+    const before = configuration(change.before, block);
+    const after = configuration(change.after, block, change.after_unknown);
+    requireSafe(
+      JSON.stringify(canonical(permittedRuntime(before, workload, variables, false))) ===
+        JSON.stringify(canonical(permittedRuntime(after, workload, variables, true))),
+    );
+    changed.add(workload);
+  }
+  requireSafe(changed.size === 2);
+  return { managedResources: changed.size, changedResources: changed.size };
+}
+
 // Migration-first preparation must leave every other managed configuration intact.
 export function verifyMigratorConfiguration(plan, providerSchema) {
   requireSafe(Array.isArray(plan.resource_changes) && plan.variables !== null);
@@ -450,7 +503,8 @@ export function verifyMigratorConfiguration(plan, providerSchema) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     requireSafe(
-      process.argv[4] === undefined || ["migrator", "clerk-secret"].includes(process.argv[4]),
+      process.argv[4] === undefined ||
+        ["migrator", "clerk-secret", "clerk-preview"].includes(process.argv[4]),
     );
     const plan = JSON.parse(readFileSync(process.argv[2], "utf8"));
     const schema = JSON.parse(readFileSync(process.argv[3], "utf8"));
@@ -460,6 +514,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const result = verifyClerkSecretPlan(plan, schema, preview.issuer);
       console.log(`clerk_secret_plan_creates=${result.managedResources}`);
       console.log("clerk_secret_runtime_changes=0");
+    } else if (process.argv[4] === "clerk-preview") {
+      const preview = JSON.parse(process.env.TF_VAR_clerk_staff_preview ?? "null");
+      requireSafe(
+        ["git_commit_sha", "api_image", "web_image", "deployment_timestamp"].every(
+          (name) => plan.variables?.[name]?.value === process.env[`TF_VAR_${name}`],
+        ),
+      );
+      const result = verifyClerkPreviewPlan(plan, schema, preview);
+      console.log(`clerk_preview_runtime_updates=${result.changedResources}`);
+      console.log("clerk_preview_other_changes=0");
     } else {
       const verify =
         process.argv[4] === "migrator"

@@ -11,9 +11,9 @@ trap 'rm -f "$PLAN_JSON" "$PROVIDER_SCHEMA"' EXIT
 
 terraform -chdir="$PLAN_DIRECTORY" show -json "$PLAN_FILENAME" > "$PLAN_JSON"
 
-if [[ "${2:-}" == "clerk-secret" ]]; then
+if [[ "${2:-}" == "clerk-secret" || "${2:-}" == "clerk-preview" ]]; then
   terraform -chdir="$PLAN_DIRECTORY" providers schema -json > "$PROVIDER_SCHEMA"
-  node "$(dirname "${BASH_SOURCE[0]}")/s22-full-runtime-config-check.mjs" "$PLAN_JSON" "$PROVIDER_SCHEMA" clerk-secret
+  node "$(dirname "${BASH_SOURCE[0]}")/s22-full-runtime-config-check.mjs" "$PLAN_JSON" "$PROVIDER_SCHEMA" "$2"
   exit 0
 fi
 

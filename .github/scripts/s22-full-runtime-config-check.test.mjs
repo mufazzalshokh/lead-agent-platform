@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
+  verifyClerkPreviewPlan,
   verifyClerkSecretPlan,
   verifyFullRuntimeConfiguration,
   verifyMigratorConfiguration,
@@ -283,6 +284,31 @@ test("allows the exact Clerk preview on API and Web only", () => {
     ({ name }) => name === "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY",
   ).value = "false";
   denied(wrongMode);
+});
+
+test("requires two isolated Clerk preview runtime updates and the exact pinned version", () => {
+  const plan = clerkPreviewFixture();
+  plan.variables.project_id = { value: "lead-agent-stg-739284" };
+  plan.variables.region = { value: "me-central1" };
+  const required = plan.variables.clerk_staff_preview.value;
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, required),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  const worker = findChange(plan, "worker");
+  worker.actions = ["no-op"];
+  worker.after = structuredClone(worker.before);
+  worker.after_unknown = {};
+  assert.equal(verifyClerkPreviewPlan(plan, schema, required).changedResources, 2);
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, { ...required, secret_version: "3" }),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  getContainer(findChange(plan, "api").after, "api").resources[0].limits.memory = "1Gi";
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, required),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
 });
 
 test("allows only initial provisioning for the two private Clerk secret readers", () => {

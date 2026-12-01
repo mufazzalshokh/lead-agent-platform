@@ -122,13 +122,14 @@ reference. Load a development key version through the same owner-controlled proc
 described above.
 
 Set `secret_version` in the JSON object to the enabled numeric version as a string.
-Prepare a fresh `full` saved plan with API and Web images that support
+Prepare a fresh `clerk-preview` saved plan with API and Web images that support
 `CLERK_STAFF_SIGN_IN_PREVIEW_ONLY`. Apply the exact approved plan. Pilot owners use
 `/sign-in?organization=<existing-workspace-id>` after their exact Clerk subject has
 been bound to their existing Lead Agent user. The regular staff and signup entry
 points continue to use Auth0. The preview rejects unmapped Clerk identities and
 clinic creation requests. Removing `secret_version` in a new approved plan disables
-the preview and retains the secret container for recovery.
+the preview and retains the secret container for recovery. The preview plan updates
+only API and Web. The worker and migration job stay on their existing revisions.
 
 ## 5. Immutable images and URL bootstrap
 
