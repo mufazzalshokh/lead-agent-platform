@@ -90,6 +90,27 @@ run "reject_unpinned_version" {
   expect_failures = [var.clerk_staff_preview]
 }
 
+run "scope_disposable_signup_to_api" {
+  command = plan
+  variables {
+    clerk_staff_preview = {
+      issuer         = "https://staging-example.clerk.accounts.dev"
+      secret_version = "2"
+      signup_subject = "user_DisposableFixture"
+    }
+  }
+
+  assert {
+    condition     = local.api_plain_env.CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT == "user_DisposableFixture"
+    error_message = "The API must use the exact disposable Clerk subject."
+  }
+
+  assert {
+    condition     = alltrue([for entry in google_cloud_run_v2_service.web[0].template[0].containers[0].env : entry.name != "CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT"])
+    error_message = "The disposable subject must remain API configuration."
+  }
+}
+
 run "reject_non_development_issuer" {
   command = plan
   variables {

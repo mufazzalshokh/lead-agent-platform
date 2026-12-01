@@ -16,6 +16,7 @@ import {
   SessionAuthenticationRequiredError,
   createBrowserAuthEnvelopeProtector,
   createOidcIdentityVerifier,
+  restoreValidatedOidcIdentity,
   type ApplicationSessionLifecycle,
   type AuthenticatedApplicationSession,
   type InvitationAcceptanceResult,
@@ -26,6 +27,7 @@ import { createApi, type StaffAuthDependencies } from "../src/app.js";
 import { authorizeOrganizationOperation } from "../src/auth/authorization.js";
 
 const NOW = new Date("2026-09-12T08:00:00.000Z");
+const CLERK_TEST_SUBJECT = "user_StagingFixture";
 const USER_VALUE = "0193f1a8-7f65-7c28-a434-a10796c46701";
 const OTHER_USER_VALUE = "0193f1a8-7f65-7c28-a434-a10796c46702";
 const ORGANIZATION_A_VALUE = "0193f1a8-7f65-7c28-a434-a10796c46703";
@@ -106,6 +108,7 @@ type FixtureControls = {
   acceptedOrganizations: OrganizationId[];
   authorizationPurposes: string[];
   authenticationLevel: "mfa" | "single_factor";
+  clerkSubject: string;
   identityUser: UserId | null;
   membershipRole: "owner" | "admin" | "staff" | "analyst";
   membershipStatus: "active" | "suspended" | "revoked";
@@ -121,6 +124,7 @@ const createFixture = (stagingSimpleSignIn = false, clerkEnabled = false) => {
     acceptedOrganizations: [],
     authorizationPurposes: [],
     authenticationLevel: "mfa",
+    clerkSubject: CLERK_TEST_SUBJECT,
     identityUser: USER_ID,
     membershipRole: "owner",
     membershipStatus: "active",
@@ -195,12 +199,16 @@ const createFixture = (stagingSimpleSignIn = false, clerkEnabled = false) => {
     ...(clerkEnabled
       ? {
           clerk: {
-            verify: async () => ({
-              identity: await oidcVerifier.verify({ idToken: "fixture", expectedNonce: NONCE }),
-              verifiedEmailTarget: controls.verifiedEmail,
-              authenticationLevel: controls.authenticationLevel,
-              authenticationTime: NOW,
-            }),
+            verify: () =>
+              Promise.resolve({
+                identity: restoreValidatedOidcIdentity({
+                  issuer: "https://fixture.clerk.accounts.dev",
+                  subject: controls.clerkSubject,
+                }),
+                verifiedEmailTarget: controls.verifiedEmail,
+                authenticationLevel: controls.authenticationLevel,
+                authenticationTime: NOW,
+              }),
           },
         }
       : {}),
@@ -389,6 +397,50 @@ describe("Clinic workspace signup", () => {
       expect(signedIn.json()).toEqual(signup.json());
       expect(fixture.controls.signupDetails).toEqual([SIGNUP_DETAILS]);
     } finally {
+      await fixture.api.close();
+    }
+  });
+
+  it("allows only the configured Clerk preview subject to register a disposable workspace", async () => {
+    const fixture = createFixture(true, true);
+    const api = createApi({
+      staffAuth: {
+        ...fixture.dependencies,
+        clerkPreviewOnly: true,
+        clerkPreviewSignupSubject: CLERK_TEST_SUBJECT,
+      },
+    });
+    fixture.controls.identityUser = null;
+    fixture.controls.authenticationLevel = "single_factor";
+    const exchange = (payload: object) =>
+      api.inject({
+        method: "POST",
+        url: "/v1/staff/auth/clerk/session",
+        headers: {
+          origin: STAFF_ORIGIN,
+          "sec-fetch-site": "same-origin",
+          authorization: "Bearer clerk.session.fixture",
+        },
+        payload,
+      });
+    try {
+      fixture.controls.clerkSubject = "user_OtherFixture";
+      expect((await exchange({})).statusCode).toBe(401);
+      expect((await exchange({ signup: SIGNUP_DETAILS })).statusCode).toBe(401);
+      expect(fixture.controls.signupDetails).toEqual([]);
+
+      fixture.controls.clerkSubject = CLERK_TEST_SUBJECT;
+      const setup = await exchange({});
+      expect(setup.statusCode).toBe(409);
+      expect(setup.json()).toEqual({ code: "clinic_setup_required" });
+      const registration = await exchange({ signup: SIGNUP_DETAILS });
+      expect(registration.statusCode).toBe(200);
+      expect(registration.json()).toEqual({
+        workspace_path: `/staff?organization=${ORGANIZATION_A}`,
+      });
+      expect(fixture.controls.signupDetails).toEqual([SIGNUP_DETAILS]);
+    } finally {
+      await api.close();
       await fixture.api.close();
     }
   });

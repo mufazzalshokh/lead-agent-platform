@@ -137,6 +137,17 @@ export const createApiFromEnvironment = (
           apiKey: requireEnvironment(environment, "CLERK_SECRET_KEY"),
           staffOrigin: web.staffApplicationOrigin,
         });
+  const clerkPreviewOnly = environment["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true";
+  const clerkSignupSubject = environment["CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT"];
+  const clerkPreviewSignupSubject =
+    clerkPreviewOnly &&
+    environment["DEPLOYMENT_ENVIRONMENT"] === "staging" &&
+    environment["CLERK_SECRET_KEY"]?.startsWith("sk_test_") === true &&
+    /^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/u.test(environment["CLERK_ISSUER"] ?? "") &&
+    clerkSignupSubject !== undefined &&
+    /^user_[A-Za-z0-9]{1,128}$/u.test(clerkSignupSubject)
+      ? clerkSignupSubject
+      : undefined;
   const faultProfile = loadS22ConnectionFaultProfile(environment);
   const sessionConnectionProbe =
     faultProfile.state === "ready"
@@ -162,7 +173,11 @@ export const createApiFromEnvironment = (
       identityResolver: identityRuntime,
       ...(clerk === undefined
         ? {}
-        : { clerk, clerkPreviewOnly: environment["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true" }),
+        : {
+            clerk,
+            clerkPreviewOnly,
+            ...(clerkPreviewSignupSubject === undefined ? {} : { clerkPreviewSignupSubject }),
+          }),
       invitationAcceptance: {
         accept: async (input) => {
           const lifecycle = createMembershipLifecycle(membershipRuntime, targetProtector, {

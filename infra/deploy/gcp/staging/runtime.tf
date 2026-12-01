@@ -67,6 +67,8 @@ locals {
     AUTH_STAGING_SIMPLE_SIGN_IN = "true"
     } : {}, local.clerk_staff_preview_mode, local.clerk_staff_preview_enabled ? {
     CLERK_ISSUER = var.clerk_staff_preview.issuer
+    } : {}, local.clerk_staff_preview_enabled && try(var.clerk_staff_preview.signup_subject != null, false) ? {
+    CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT = var.clerk_staff_preview.signup_subject
   } : {})
 
   api_secret_env = {

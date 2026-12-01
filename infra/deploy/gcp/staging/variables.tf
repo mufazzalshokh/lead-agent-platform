@@ -363,19 +363,23 @@ variable "auth0_client_id" {
 }
 
 variable "clerk_staff_preview" {
-  description = "Clerk development issuer and optional Secret Manager version. Set the issuer first to provision the key container, then pin a populated version to enable the preview."
+  description = "Clerk development issuer, optional Secret Manager version, and optional exact disposable user subject for a staging signup test."
   type = object({
     issuer         = string
     secret_version = optional(string)
+    signup_subject = optional(string)
   })
   default = null
 
   validation {
     condition = var.clerk_staff_preview == null ? true : (
       can(regex("^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.clerk\\.accounts\\.dev$", var.clerk_staff_preview.issuer)) &&
-      (var.clerk_staff_preview.secret_version == null ? true : can(regex("^[1-9][0-9]*$", var.clerk_staff_preview.secret_version)))
+      (var.clerk_staff_preview.secret_version == null ? true : can(regex("^[1-9][0-9]*$", var.clerk_staff_preview.secret_version))) &&
+      (var.clerk_staff_preview.signup_subject == null ? true : (
+        var.clerk_staff_preview.secret_version != null && can(regex("^user_[A-Za-z0-9]{1,128}$", var.clerk_staff_preview.signup_subject))
+      ))
     )
-    error_message = "The Clerk preview requires a development issuer and, when set, a positive numeric secret version."
+    error_message = "The Clerk preview requires a development issuer. Its secret version must be a positive integer, and a disposable signup subject requires a pinned version."
   }
 }
 

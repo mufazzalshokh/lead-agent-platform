@@ -311,6 +311,41 @@ test("requires two isolated Clerk preview runtime updates and the exact pinned v
   );
 });
 
+test("limits the disposable signup setting to the exact approved API subject", () => {
+  const plan = clerkPreviewFixture();
+  plan.variables.project_id = { value: "lead-agent-stg-739284" };
+  plan.variables.region = { value: "me-central1" };
+  const worker = findChange(plan, "worker");
+  worker.actions = ["no-op"];
+  worker.after = structuredClone(worker.before);
+  worker.after_unknown = {};
+  const preview = plan.variables.clerk_staff_preview.value;
+  preview.signup_subject = "user_DisposableFixture";
+  const setting = { name: "CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT", value: preview.signup_subject };
+  const api = findChange(plan, "api");
+  const web = findChange(plan, "web");
+  getContainer(api.after, "api").env.push(setting);
+  assert.equal(verifyClerkPreviewPlan(plan, schema, preview).changedResources, 2);
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, { ...preview, signup_subject: "user_OtherFixture" }),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  getContainer(web.after, "web").env.push(setting);
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, preview),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  getContainer(web.after, "web").env.pop();
+
+  api.before = structuredClone(api.after);
+  getContainer(api.after, "api").env.pop();
+  web.actions = ["no-op"];
+  web.before = structuredClone(web.after);
+  web.after_unknown = {};
+  delete preview.signup_subject;
+  assert.equal(verifyClerkPreviewPlan(plan, schema, preview).changedResources, 1);
+});
+
 test("allows only initial provisioning for the two private Clerk secret readers", () => {
   const plan = clerkPreviewFixture();
   for (const workload of ["api", "web"]) {

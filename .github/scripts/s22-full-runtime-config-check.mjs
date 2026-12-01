@@ -99,10 +99,13 @@ const clerkEnvironmentNames = new Set([
   "CLERK_ISSUER",
   "CLERK_PUBLISHABLE_KEY",
   "CLERK_SECRET_KEY",
+  "CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT",
   "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY",
 ]);
 const validSecretVersion = (version) =>
   typeof version === "string" && /^[1-9][0-9]*$/u.test(version);
+const validSignupSubject = (subject) =>
+  typeof subject === "string" && /^user_[A-Za-z0-9]{1,128}$/u.test(subject);
 
 function removeReviewedClerkEnvironment(container, workload, preview, after) {
   const settings = new Map(
@@ -127,8 +130,13 @@ function removeReviewedClerkEnvironment(container, workload, preview, after) {
   const publishable = `pk_test_${Buffer.from(`${new URL(preview.issuer).hostname}$`).toString("base64")}`;
   const secret = settings.get("CLERK_SECRET_KEY");
   const reference = secret?.value_source?.[0]?.secret_key_ref?.[0];
+  const signup = settings.get("CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT");
+  const expectedSubject = workload === "api" ? preview.signup_subject : null;
   requireSafe(
-    settings.size === 3 &&
+    (signup === undefined ||
+      (workload === "api" && validSignupSubject(signup.value) && !signup.value_source?.length)) &&
+      (!after || (signup?.value ?? null) === (expectedSubject ?? null)) &&
+      settings.size === (signup === undefined ? 3 : 4) &&
       settings.get(origin)?.value === (workload === "api" ? preview.issuer : publishable) &&
       settings.get("CLERK_STAFF_SIGN_IN_PREVIEW_ONLY")?.value === "true" &&
       [origin, "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"].every(
@@ -150,6 +158,7 @@ function verifyClerkSecretCreation(resource, after, variables) {
   requireSafe(
     preview != null &&
       preview.secret_version == null &&
+      preview.signup_subject == null &&
       project === "lead-agent-stg-739284" &&
       after.project === project &&
       resource.change.before === null &&
@@ -413,6 +422,10 @@ export function verifyClerkPreviewPlan(plan, providerSchema, expectedPreview) {
       preview?.issuer === expectedPreview.issuer &&
       (preview.secret_version ?? null) === (expectedPreview.secret_version ?? null) &&
       (preview.secret_version == null || validSecretVersion(preview.secret_version)) &&
+      (preview.signup_subject ?? null) === (expectedPreview.signup_subject ?? null) &&
+      (preview.signup_subject == null ||
+        (validSecretVersion(preview.secret_version) &&
+          validSignupSubject(preview.signup_subject))) &&
       variables.project_id?.value === "lead-agent-stg-739284" &&
       variables.region?.value === "me-central1" &&
       variables.migration_head?.value === "0033_first_owner_signup",
@@ -422,6 +435,7 @@ export function verifyClerkPreviewPlan(plan, providerSchema, expectedPreview) {
       ?.google_cloud_run_v2_service?.block;
   requireSafe(block !== undefined);
   const changed = new Set();
+  let removedSignupSubject = false;
   for (const resource of plan.resource_changes) {
     const change = resource.change;
     if (JSON.stringify(change.actions) === '["no-op"]') continue;
@@ -444,13 +458,19 @@ export function verifyClerkPreviewPlan(plan, providerSchema, expectedPreview) {
     );
     const before = configuration(change.before, block);
     const after = configuration(change.after, block, change.after_unknown);
+    if (workload === "api" && preview.signup_subject == null) {
+      removedSignupSubject =
+        before.template?.[0]?.containers?.[0]?.env?.some(
+          ({ name }) => name === "CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT",
+        ) === true;
+    }
     requireSafe(
       JSON.stringify(canonical(permittedRuntime(before, workload, variables, false))) ===
         JSON.stringify(canonical(permittedRuntime(after, workload, variables, true))),
     );
     changed.add(workload);
   }
-  requireSafe(changed.size === 2);
+  requireSafe(changed.size === 2 || (removedSignupSubject && changed.size === 1));
   return { managedResources: changed.size, changedResources: changed.size };
 }
 

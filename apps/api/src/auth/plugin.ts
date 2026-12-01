@@ -171,6 +171,7 @@ export type StaffAuthDependencies = Readonly<{
   identityResolver: ExternalIdentityResolver;
   clerk?: ClerkStaffSessionVerifier;
   clerkPreviewOnly?: boolean;
+  clerkPreviewSignupSubject?: string;
   invitationAcceptance: InvitationAcceptanceBoundary;
   oidcClient: StaffBrowserOidcClient;
   oidcVerifier: OidcIdentityVerifier;
@@ -773,14 +774,19 @@ const registerStaffAuth = async (
 
   const clerk = dependencies.clerk;
   if (clerk !== undefined && signup !== undefined) {
-    const allowClerkSignup = dependencies.clerkPreviewOnly !== true;
+    const openClerkSignup = dependencies.clerkPreviewOnly !== true;
+    const previewSignupSubject = dependencies.clerkPreviewSignupSubject;
     api.post(STAFF_AUTH_PREFIX + "/clerk/session", { bodyLimit: 4096 }, async (request, reply) => {
       rejectDuplicateSecurityCookies(request);
       requireMutationBrowserProof(request, dependencies.config);
       reply.header("cache-control", "no-store");
       if (!isSchemaValue(StaffClerkSessionInputSchema, request.body))
         throw new StaffSignupValidationError();
-      if (!allowClerkSignup && request.body.signup !== undefined)
+      if (
+        !openClerkSignup &&
+        previewSignupSubject === undefined &&
+        request.body.signup !== undefined
+      )
         throw new OidcCredentialInvalidError();
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]+)$/u)?.[1];
       if (token === undefined) throw new OidcCredentialInvalidError();
@@ -796,8 +802,10 @@ const registerStaffAuth = async (
       )
         throw new OidcCredentialInvalidError();
 
+      const allowClerkSignup = openClerkSignup || proof.identity.subject === previewSignupSubject;
       let workspacePath = resolveSafeReturnPath(request.body.return_to, "/staff");
       if (request.body.signup !== undefined) {
+        if (!allowClerkSignup) throw new OidcCredentialInvalidError();
         const workspaceId = await signup.registerFirstOwner({
           audit: createAuditContext(request, now),
           details: request.body.signup,
