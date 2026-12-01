@@ -47,8 +47,10 @@ import {
   resolveSafeReturnPath,
   BROWSER_AUTH_COOKIE_NAMES,
   BROWSER_AUTH_POLICY,
+  SESSION_POLICY,
   type ApplicationSessionLifecycle,
   type AuthenticatedApplicationSession,
+  type AuthorizationContext,
   type BrowserAuthEnvelopeProtector,
   type BrowserAuthTransaction,
   type CurrentMembershipAuthorizationResolver,
@@ -172,6 +174,14 @@ export type StaffAuthDependencies = Readonly<{
   clerk?: ClerkStaffSessionVerifier;
   clerkPreviewOnly?: boolean;
   clerkPreviewSignupSubject?: string;
+  clerkOwnerLink?: Readonly<{
+    organizationId: OrganizationId;
+    link(
+      owner: AuthorizationContext,
+      identity: ValidatedOidcIdentity,
+      audit: MembershipLifecycleAuditContext,
+    ): Promise<void>;
+  }>;
   invitationAcceptance: InvitationAcceptanceBoundary;
   oidcClient: StaffBrowserOidcClient;
   oidcVerifier: OidcIdentityVerifier;
@@ -392,6 +402,12 @@ const createAuditContext = (
     correlationId: correlation,
     requestId: candidateRequestId,
   });
+};
+
+const verifyClerkRequest = (request: FastifyRequest, clerk: ClerkStaffSessionVerifier) => {
+  const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]+)$/u)?.[1];
+  if (token === undefined) throw new OidcCredentialInvalidError();
+  return clerk.verify(token);
 };
 
 const safeProblem = (request: FastifyRequest, error: unknown) => {
@@ -773,6 +789,37 @@ const registerStaffAuth = async (
   };
 
   const clerk = dependencies.clerk;
+  const clerkOwnerLink = dependencies.clerkOwnerLink;
+  if (
+    clerk !== undefined &&
+    dependencies.clerkPreviewOnly === true &&
+    clerkOwnerLink !== undefined
+  ) {
+    api.post(STAFF_AUTH_PREFIX + "/clerk/link", { bodyLimit: 256 }, async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      const { session } = await requireMutationSession(request, reply, false);
+      const now = clock();
+      if (!isFreshStepUp(session, now)) throw new StaffOperationError("step_up_required");
+      const owner = await resolveAuthorizationContext(
+        session,
+        clerkOwnerLink.organizationId,
+        dependencies.authorizationResolver,
+      );
+      if (owner.role !== "owner") throw new AuthorizationDeniedError();
+      const proof = await verifyClerkRequest(request, clerk);
+      const clerkAge = now.getTime() - proof.authenticationTime.getTime();
+      if (
+        proof.verifiedEmailTarget === null ||
+        !Number.isFinite(clerkAge) ||
+        clerkAge < 0 ||
+        clerkAge >= SESSION_POLICY.stepUpFreshnessMilliseconds
+      ) {
+        throw new OidcCredentialInvalidError();
+      }
+      await clerkOwnerLink.link(owner, proof.identity, createAuditContext(request, now));
+      await reply.code(204).send();
+    });
+  }
   if (clerk !== undefined && signup !== undefined) {
     const openClerkSignup = dependencies.clerkPreviewOnly !== true;
     const previewSignupSubject = dependencies.clerkPreviewSignupSubject;
@@ -788,9 +835,7 @@ const registerStaffAuth = async (
         request.body.signup !== undefined
       )
         throw new OidcCredentialInvalidError();
-      const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]+)$/u)?.[1];
-      if (token === undefined) throw new OidcCredentialInvalidError();
-      const proof = await clerk.verify(token);
+      const proof = await verifyClerkRequest(request, clerk);
       const now = clock();
       const age = now.getTime() - proof.authenticationTime.getTime();
       if (

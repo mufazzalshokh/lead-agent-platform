@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { IdentityDatabaseRuntimeConfig } from "../../packages/config/src/index.js";
 import {
   CorrelationIdSchema,
+  MembershipIdSchema,
   RequestIdSchema,
   isSchemaValue,
 } from "../../packages/contracts/src/index.js";
@@ -111,6 +112,53 @@ export const registerIdentityResolutionTests = (harness: IdentityResolutionHarne
       throw new TypeError("Invalid registration audit fixture");
     }
     const audit = { correlationId, requestId };
+
+    it("links a new Clerk subject to the same first owner and audits the link once", async () => {
+      const runtime = harness.runtime();
+      const pool = harness.privilegedPool();
+      const prior = await validatedIdentity("auth0|owner-link-legacy");
+      const clerk = await validatedIdentity(
+        "user_ExistingOwnerFixture",
+        "https://fixture.clerk.accounts.dev",
+      );
+      const organizationId = await runtime.registerFirstOwner({ audit, details, identity: prior });
+      const userId = await runtime.resolve(prior);
+      const original = await pool.query<{ id: string }>(
+        "select id from public.memberships where organization_id = $1 and user_id = $2",
+        [organizationId, userId],
+      );
+      const membershipId = original.rows[0]?.id;
+      if (!isSchemaValue(MembershipIdSchema, membershipId))
+        throw new Error("Missing owner membership");
+
+      const link = {
+        audit,
+        userId,
+        organizationId,
+        membershipId,
+        priorIssuer: ISSUER,
+        identity: clerk,
+      };
+      await expect(
+        runtime.linkFirstOwnerClerkIdentity({ ...link, priorIssuer: OTHER_ISSUER }),
+      ).rejects.toBeInstanceOf(ExternalIdentityDeniedError);
+      await expect(runtime.linkFirstOwnerClerkIdentity(link)).resolves.toBeUndefined();
+      await expect(runtime.linkFirstOwnerClerkIdentity(link)).resolves.toBeUndefined();
+      await expect(runtime.resolve(clerk)).resolves.toBe(userId);
+      await expect(runtime.resolve(prior)).resolves.toBe(userId);
+      await expect(runtime.resolveFirstOwnerWorkspace(prior)).resolves.toBe(organizationId);
+
+      const ownerRows = await pool.query(
+        "select id, role, status from public.memberships where organization_id = $1 and user_id = $2",
+        [organizationId, userId],
+      );
+      expect(ownerRows.rows).toEqual([{ id: membershipId, role: "owner", status: "active" }]);
+      const linkedAudit = await pool.query(
+        "select actor_membership_id from public.audit_events where organization_id = $1 and event_type = 'external_identity.linked'",
+        [organizationId],
+      );
+      expect(linkedAudit.rows).toEqual([{ actor_membership_id: membershipId }]);
+    });
 
     it("can create the signup function as a restricted PostgreSQL migration role", async () => {
       const sql = await readFile(join(migrationsFolder, "0033_first_owner_signup.sql"), "utf8");

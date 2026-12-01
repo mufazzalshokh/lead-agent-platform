@@ -1,7 +1,9 @@
 import { ClerkProvider } from "@clerk/nextjs";
+import { OrganizationIdSchema, isSchemaValue } from "@lead-agent/contracts";
 import { Suspense } from "react";
 
 import { readOrganizationContext } from "../../../lib/staff-ui";
+import { ClerkOwnerLink } from "../ClerkOwnerLink";
 import { ClerkStaffSignIn } from "../ClerkStaffSignIn";
 
 export const dynamic = "force-dynamic";
@@ -24,16 +26,29 @@ export default async function SignInPage({
       </main>
     );
   }
-  const organization = readOrganizationContext((await searchParams)["organization"]);
+  const parameters = await searchParams;
+  const organization = readOrganizationContext(parameters["organization"]);
+  const linkOrganization =
+    parameters["mode"] === "link" &&
+    process.env["DEPLOYMENT_ENVIRONMENT"] === "staging" &&
+    process.env["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true" &&
+    isSchemaValue(OrganizationIdSchema, organization) &&
+    organization === process.env["CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID"]
+      ? organization
+      : null;
   const search = organization === null ? "" : `?organization=${encodeURIComponent(organization)}`;
   return (
     <ClerkProvider publishableKey={key} signInUrl="/sign-in">
       <Suspense fallback={<p role="status">Opening sign-in…</p>}>
-        <ClerkStaffSignIn
-          returnTo={`/staff${search}`}
-          signInUrl={`/sign-in${search}`}
-          allowSignUp={process.env["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] !== "true"}
-        />
+        {linkOrganization === null ? (
+          <ClerkStaffSignIn
+            returnTo={`/staff${search}`}
+            signInUrl={`/sign-in${search}`}
+            allowSignUp={process.env["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] !== "true"}
+          />
+        ) : (
+          <ClerkOwnerLink organizationId={linkOrganization} />
+        )}
       </Suspense>
     </ClerkProvider>
   );

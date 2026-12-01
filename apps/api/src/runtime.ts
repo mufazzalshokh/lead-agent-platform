@@ -10,6 +10,7 @@ import {
   loadWidgetEmbedConfig,
   loadS22ConnectionFaultProfile,
 } from "@lead-agent/config";
+import { OrganizationIdSchema, isSchemaValue } from "@lead-agent/contracts";
 import {
   createAuthorizationDatabaseRuntime,
   createIdentityDatabaseRuntime,
@@ -139,15 +140,18 @@ export const createApiFromEnvironment = (
         });
   const clerkPreviewOnly = environment["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true";
   const clerkSignupSubject = environment["CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT"];
-  const clerkPreviewSignupSubject =
+  const stagingClerkPreview =
     clerkPreviewOnly &&
     environment["DEPLOYMENT_ENVIRONMENT"] === "staging" &&
     environment["CLERK_SECRET_KEY"]?.startsWith("sk_test_") === true &&
-    /^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/u.test(environment["CLERK_ISSUER"] ?? "") &&
+    /^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/u.test(environment["CLERK_ISSUER"] ?? "");
+  const clerkPreviewSignupSubject =
+    stagingClerkPreview &&
     clerkSignupSubject !== undefined &&
     /^user_[A-Za-z0-9]{1,128}$/u.test(clerkSignupSubject)
       ? clerkSignupSubject
       : undefined;
+  const clerkLinkOrganization = environment["CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID"];
   const faultProfile = loadS22ConnectionFaultProfile(environment);
   const sessionConnectionProbe =
     faultProfile.state === "ready"
@@ -171,6 +175,22 @@ export const createApiFromEnvironment = (
       config: web,
       envelopeProtector: createBrowserAuthEnvelopeProtector(web.browserEnvelopeKey),
       identityResolver: identityRuntime,
+      ...(stagingClerkPreview && isSchemaValue(OrganizationIdSchema, clerkLinkOrganization)
+        ? {
+            clerkOwnerLink: {
+              organizationId: clerkLinkOrganization,
+              link: ({ userId, organizationId, membershipId }, identity, audit) =>
+                identityRuntime.linkFirstOwnerClerkIdentity({
+                  userId,
+                  organizationId,
+                  membershipId,
+                  priorIssuer: web.issuer,
+                  identity,
+                  audit,
+                }),
+            },
+          }
+        : {}),
       ...(clerk === undefined
         ? {}
         : {

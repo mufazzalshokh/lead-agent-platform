@@ -311,6 +311,78 @@ const finishSignup = async (fixture: ReturnType<typeof createFixture>) => {
 };
 
 describe("Clinic workspace signup", () => {
+  it("requires both account proofs and the pilot's current owner membership before linking", async () => {
+    const fixture = createFixture(true, true);
+    const linked: Array<{ userId: UserId; organizationId: OrganizationId; subject: string }> = [];
+    let stale = false;
+    const api = createApi({
+      staffAuth: {
+        ...fixture.dependencies,
+        sessions: {
+          ...fixture.dependencies.sessions,
+          resolveSession: async (token) => {
+            const established = await fixture.dependencies.sessions.resolveSession(token);
+            return stale ? { ...established, authenticationLevel: "single_factor" } : established;
+          },
+        },
+        clerkPreviewOnly: true,
+        clerkOwnerLink: {
+          organizationId: ORGANIZATION_A,
+          link: (owner, identity) => {
+            linked.push({
+              userId: owner.userId,
+              organizationId: owner.organizationId,
+              subject: identity.subject,
+            });
+            return Promise.resolve();
+          },
+        },
+      },
+    });
+    try {
+      const established = await establishSession(fixture);
+      const attempt = (csrf = established.csrf) =>
+        api.inject({
+          method: "POST",
+          url: "/v1/staff/auth/clerk/link",
+          headers: {
+            origin: STAFF_ORIGIN,
+            "sec-fetch-site": "same-origin",
+            "x-csrf-token": csrf,
+            cookie: cookieHeader(
+              ["__Host-lead-session", established.session],
+              ["__Host-lead-csrf", established.csrf],
+            ),
+            authorization: "Bearer clerk.session.fixture",
+          },
+        });
+
+      expect((await attempt("x".repeat(43))).statusCode).toBe(403);
+      stale = true;
+      expect((await attempt()).statusCode).toBe(403);
+      stale = false;
+      fixture.controls.membershipRole = "admin";
+      expect((await attempt()).statusCode).toBe(403);
+      fixture.controls.membershipRole = "owner";
+      fixture.controls.verifiedEmail = null;
+      expect((await attempt()).statusCode).toBe(401);
+      expect(linked).toEqual([]);
+
+      fixture.controls.verifiedEmail = "verified@example.test";
+      expect((await attempt()).statusCode).toBe(204);
+      expect(linked).toEqual([
+        {
+          userId: USER_ID,
+          organizationId: ORGANIZATION_A,
+          subject: CLERK_TEST_SUBJECT,
+        },
+      ]);
+    } finally {
+      await api.close();
+      await fixture.api.close();
+    }
+  });
+
   it("limits the Clerk staging preview to mapped staff and preserves their existing membership", async () => {
     const fixture = createFixture(true, true);
     const api = createApi({ staffAuth: { ...fixture.dependencies, clerkPreviewOnly: true } });

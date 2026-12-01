@@ -4,6 +4,7 @@ import {
   UserIdSchema,
   isSchemaValue,
   type OrganizationId,
+  type MembershipId,
   type StaffSignupInput,
   type UserId,
 } from "@lead-agent/contracts";
@@ -68,6 +69,16 @@ export type IdentityDatabaseRuntime = ExternalIdentityResolver &
       }>,
     ): Promise<OrganizationId>;
     resolveFirstOwnerWorkspace(identity: ValidatedOidcIdentity): Promise<OrganizationId | null>;
+    linkFirstOwnerClerkIdentity(
+      input: Readonly<{
+        audit: MembershipLifecycleAuditContext;
+        userId: UserId;
+        organizationId: OrganizationId;
+        membershipId: MembershipId;
+        priorIssuer: string;
+        identity: ValidatedOidcIdentity;
+      }>,
+    ): Promise<void>;
   }>;
 
 type DatabaseRoleRow = {
@@ -201,6 +212,39 @@ class IdentityDatabaseRuntimeImplementation implements IdentityDatabaseRuntime {
         return organizationId;
       }
       throw new IdentityResolutionDatabaseError();
+    });
+  }
+
+  async linkFirstOwnerClerkIdentity({
+    audit,
+    userId,
+    organizationId,
+    membershipId,
+    priorIssuer,
+    identity,
+  }: Parameters<IdentityDatabaseRuntime["linkFirstOwnerClerkIdentity"]>[0]): Promise<void> {
+    requireBoundedIdentity(identity);
+    const now = new Date();
+    await this.#asAuthRole(async (client) => {
+      const result = await client.query<{ linked: boolean }>(
+        `select app.link_first_owner_clerk_identity(
+          $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar, $6::varchar,
+          $7::uuid, $8::uuid, $9::varchar, $10::uuid
+        ) as linked`,
+        [
+          organizationId,
+          userId,
+          membershipId,
+          priorIssuer,
+          identity.issuer,
+          identity.subject,
+          identifiers.issueResourceId(now),
+          identifiers.issueResourceId(now),
+          audit.requestId,
+          audit.correlationId,
+        ],
+      );
+      if (result.rows[0]?.linked !== true) throw new ExternalIdentityDeniedError();
     });
   }
 

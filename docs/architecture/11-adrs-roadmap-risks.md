@@ -121,6 +121,15 @@ verified with the provider. Existing-owner migration and the switch to Clerk
 for regular sign-in remain open.
 [Staging rollout](https://github.com/mufazzalshokh/lead-agent-platform/actions/runs/46731528300)
 
+The existing-owner pilot uses migration `0034_clerk_first_owner_link` and the
+same `CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID` on the staging API and Web.
+The owner opens the clinic-specific Clerk sign-in page in link mode, completes
+fresh MFA for the current Lead Agent session, and explicitly confirms the
+verified Clerk account. The transaction rechecks the original first-owner
+registration and active membership, stores the exact Clerk issuer and subject
+against the same User, and records one `external_identity.linked` audit event.
+The original identity stays available during the pilot.
+
 ### ADR-008: pg-boss for PostgreSQL-backed background work
 
 **Status:** Accepted
