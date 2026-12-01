@@ -110,6 +110,17 @@ and remove the legacy sign-in entry and its runtime credential requirements.
 Existing provider records may be retained for audits and controlled recovery.
 User migration and live cutover follow the staging checks.
 
+On 2 December 2026, a disposable Clerk account completed email verification
+using the development instance's test code. After the staging rollout, it
+created a clinic through the preview and returned to the same clinic as the
+same owner using email and password in a fresh Chromium session. Both sessions
+received HTTP 200 for their own membership and HTTP 403 for another clinic.
+Both logout requests returned HTTP 204, followed by HTTP 401 for the same
+membership read. The disposable Clerk account was deleted and its absence was
+verified with the provider. Existing-owner migration and the switch to Clerk
+for regular sign-in remain open.
+[Staging rollout](https://github.com/mufazzalshokh/lead-agent-platform/actions/runs/46731528300)
+
 ### ADR-008: pg-boss for PostgreSQL-backed background work
 
 **Status:** Accepted
