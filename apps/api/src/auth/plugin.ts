@@ -170,6 +170,7 @@ export type StaffAuthDependencies = Readonly<{
   envelopeProtector: BrowserAuthEnvelopeProtector;
   identityResolver: ExternalIdentityResolver;
   clerk?: ClerkStaffSessionVerifier;
+  clerkPreviewOnly?: boolean;
   invitationAcceptance: InvitationAcceptanceBoundary;
   oidcClient: StaffBrowserOidcClient;
   oidcVerifier: OidcIdentityVerifier;
@@ -772,12 +773,15 @@ const registerStaffAuth = async (
 
   const clerk = dependencies.clerk;
   if (clerk !== undefined && signup !== undefined) {
+    const allowClerkSignup = dependencies.clerkPreviewOnly !== true;
     api.post(STAFF_AUTH_PREFIX + "/clerk/session", { bodyLimit: 4096 }, async (request, reply) => {
       rejectDuplicateSecurityCookies(request);
       requireMutationBrowserProof(request, dependencies.config);
       reply.header("cache-control", "no-store");
       if (!isSchemaValue(StaffClerkSessionInputSchema, request.body))
         throw new StaffSignupValidationError();
+      if (!allowClerkSignup && request.body.signup !== undefined)
+        throw new OidcCredentialInvalidError();
       const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]+)$/u)?.[1];
       if (token === undefined) throw new OidcCredentialInvalidError();
       const proof = await clerk.verify(token);
@@ -809,7 +813,11 @@ const registerStaffAuth = async (
           dependencies.identityResolver,
         );
       } catch (error) {
-        if (error instanceof ExternalIdentityUnmappedError && request.body.signup === undefined) {
+        if (
+          allowClerkSignup &&
+          error instanceof ExternalIdentityUnmappedError &&
+          request.body.signup === undefined
+        ) {
           await reply.code(409).send({ code: "clinic_setup_required" });
           return;
         }

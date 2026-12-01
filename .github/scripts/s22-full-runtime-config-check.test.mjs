@@ -70,6 +70,30 @@ const schema = {
         google_cloud_run_v2_worker_pool: { block: top },
         google_cloud_run_v2_job: { block: job },
         google_sql_database_instance: { block: { attributes: { name: required, tier: optional } } },
+        google_secret_manager_secret: {
+          block: {
+            attributes: { project: required, secret_id: required },
+            block_types: {
+              replication: nested({
+                block_types: {
+                  user_managed: nested({
+                    block_types: { replicas: nested({ attributes: { location: required } }) },
+                  }),
+                },
+              }),
+            },
+          },
+        },
+        google_secret_manager_secret_iam_member: {
+          block: {
+            attributes: {
+              project: required,
+              secret_id: required,
+              role: required,
+              member: required,
+            },
+          },
+        },
       },
     },
   },
@@ -199,6 +223,97 @@ const recoveryFixture = (head = "0032_s22_widget_recovery") => {
   }
   return plan;
 };
+
+const clerkPreviewIssuer = "https://synthetic-staging.clerk.accounts.dev";
+const clerkPreviewSecret = "lead-agent-staging-clerk-staff-secret-key";
+
+function clerkPreviewFixture() {
+  const plan = recoveryFixture("0033_first_owner_signup");
+  const migrator = findChange(plan, "migrator");
+  migrator.actions = ["no-op"];
+  migrator.before = structuredClone(migrator.after);
+  migrator.after_unknown = {};
+  plan.variables.clerk_staff_preview = {
+    value: { issuer: clerkPreviewIssuer, secret_version: "2" },
+  };
+  for (const workload of ["api", "web"]) {
+    getContainer(findChange(plan, workload).after, workload).env.push(
+      workload === "api"
+        ? { name: "CLERK_ISSUER", value: clerkPreviewIssuer }
+        : {
+            name: "CLERK_PUBLISHABLE_KEY",
+            value: `pk_test_${Buffer.from("synthetic-staging.clerk.accounts.dev$").toString("base64")}`,
+          },
+      { name: "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY", value: "true" },
+      {
+        name: "CLERK_SECRET_KEY",
+        value: null,
+        value_source: [{ secret_key_ref: [{ secret: clerkPreviewSecret, version: "2" }] }],
+      },
+    );
+  }
+  return plan;
+}
+
+test("allows the exact Clerk preview on API and Web only", () => {
+  assert.equal(verifyFullRuntimeConfiguration(clerkPreviewFixture(), schema).changedResources, 3);
+  const worker = clerkPreviewFixture();
+  getContainer(findChange(worker).after).env.push({
+    name: "CLERK_ISSUER",
+    value: clerkPreviewIssuer,
+  });
+  denied(worker);
+
+  const mutableVersion = clerkPreviewFixture();
+  const api = getContainer(findChange(mutableVersion, "api").after, "api");
+  api.env.find(
+    ({ name }) => name === "CLERK_SECRET_KEY",
+  ).value_source[0].secret_key_ref[0].version = "latest";
+  denied(mutableVersion);
+
+  const wrongMode = clerkPreviewFixture();
+  getContainer(findChange(wrongMode, "web").after, "web").env.find(
+    ({ name }) => name === "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY",
+  ).value = "false";
+  denied(wrongMode);
+});
+
+test("allows only initial provisioning for the two private Clerk secret readers", () => {
+  const plan = clerkPreviewFixture();
+  for (const workload of ["api", "web"]) {
+    const container = getContainer(findChange(plan, workload).after, workload);
+    container.env = container.env.filter(({ name }) => !name.startsWith("CLERK_"));
+  }
+  plan.variables.clerk_staff_preview.value.secret_version = null;
+  const project = "lead-agent-stg-739284";
+  const region = "me-central1";
+  plan.variables.project_id = { value: project };
+  plan.variables.region = { value: region };
+  const secret = { project, secret_id: clerkPreviewSecret };
+  const create = (address, after) => ({
+    address,
+    mode: "managed",
+    provider_name: provider,
+    type: address.split(".")[0],
+    change: { actions: ["create"], before: null, after, after_unknown: {}, replace_paths: [] },
+  });
+  plan.resource_changes.push(
+    create("google_secret_manager_secret.clerk_staff_preview[0]", {
+      ...secret,
+      replication: [{ user_managed: [{ replicas: [{ location: region }] }] }],
+    }),
+    ...["api", "web"].map((name) =>
+      create(`google_secret_manager_secret_iam_member.clerk_staff_preview["${name}"]`, {
+        ...secret,
+        role: "roles/secretmanager.secretAccessor",
+        member: `serviceAccount:lead-agent-staging-${name}@${project}.iam.gserviceaccount.com`,
+      }),
+    ),
+  );
+  assert.equal(verifyFullRuntimeConfiguration(plan, schema).changedResources, 3);
+  plan.resource_changes.at(-1).change.after.member = "allUsers";
+  denied(plan);
+});
 
 test("allows reviewed recovery head with exact migration labels and all other configuration preserved", () => {
   assert.equal(verifyFullRuntimeConfiguration(recoveryFixture(), schema).changedResources, 4);

@@ -427,6 +427,7 @@ jobs:
       TF_VAR_web_public_origin: ${{ vars.STAGING_WEB_ORIGIN }}
       TF_VAR_auth0_issuer: ${{ vars.STAGING_AUTH0_ISSUER }}
       TF_VAR_auth0_client_id: ${{ vars.STAGING_AUTH0_CLIENT_ID }}
+      TF_VAR_clerk_staff_preview: ${{ vars.STAGING_CLERK_STAFF_PREVIEW || 'null' }}
       TF_VAR_telegram_bot_username: ${{ vars.STAGING_TELEGRAM_BOT_USERNAME }}
       TF_VAR_instagram_app_id: ${{ vars.STAGING_INSTAGRAM_APP_ID }}
       TF_VAR_instagram_graph_api_version: ${{ vars.STAGING_INSTAGRAM_GRAPH_API_VERSION }}

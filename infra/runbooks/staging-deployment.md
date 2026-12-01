@@ -110,6 +110,25 @@ isolated staging Auth0, Telegram, Instagram, and Gemini credentials. The
 `channel-credentials` secret itself receives no initial placeholder version; the
 application creates versions through `CredentialSecretStore`.
 
+### Clerk staff sign-in preview
+
+Set the staging environment variable `STAGING_CLERK_STAFF_PREVIEW` to a JSON object
+with the claimed development `issuer`, such as
+`{"issuer":"https://example.clerk.accounts.dev"}`. A reviewed `full` saved plan can
+create `lead-agent-staging-clerk-staff-secret-key` and grant the staging API and Web
+service accounts access to that one secret. The Terraform plan carries the secret
+reference. Load a development key version through the same owner-controlled process
+described above.
+
+Set `secret_version` in the JSON object to the enabled numeric version as a string.
+Prepare a fresh `full` saved plan with API and Web images that support
+`CLERK_STAFF_SIGN_IN_PREVIEW_ONLY`. Apply the exact approved plan. Pilot owners use
+`/sign-in?organization=<existing-workspace-id>` after their exact Clerk subject has
+been bound to their existing Lead Agent user. The regular staff and signup entry
+points continue to use Auth0. The preview rejects unmapped Clerk identities and
+clinic creation requests. Removing `secret_version` in a new approved plan disables
+the preview and retains the secret container for recovery.
+
 ## 5. Immutable images and URL bootstrap
 
 After foundation succeeds, dispatch `Build staging images` for an exact commit already

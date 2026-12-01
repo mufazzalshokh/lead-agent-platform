@@ -96,6 +96,36 @@ resource "google_secret_manager_secret" "channel_credentials" {
   }
 }
 
+resource "google_secret_manager_secret" "clerk_staff_preview" {
+  count = var.clerk_staff_preview == null ? 0 : 1
+
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-clerk-staff-secret-key"
+  labels    = local.common_labels
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  replication {
+    user_managed {
+      replicas { location = var.region }
+    }
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "clerk_staff_preview" {
+  for_each = var.clerk_staff_preview == null ? {} : {
+    api = google_service_account.api.email
+    web = google_service_account.web.email
+  }
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.clerk_staff_preview[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${each.value}"
+}
+
 resource "google_service_account" "api" {
   project      = var.project_id
   account_id   = "${local.name_prefix}-api"

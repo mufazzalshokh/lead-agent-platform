@@ -1,4 +1,5 @@
 import { StaffWorkspace } from "./StaffWorkspace";
+import { isClerkDefaultStaffSignIn } from "../../lib/staff-sign-in";
 import { readInstagramCallbackResult, readStaffAuthRecovery } from "../../lib/staff-ui";
 
 export const dynamic = "force-dynamic";
@@ -11,9 +12,7 @@ export default async function StaffPage({
   return (
     <StaffWorkspace
       apiOrigin={process.env["NEXT_PUBLIC_API_ORIGIN"] ?? ""}
-      clerkSignInEnabled={Boolean(
-        process.env["CLERK_PUBLISHABLE_KEY"] && process.env["CLERK_SECRET_KEY"],
-      )}
+      clerkSignInEnabled={isClerkDefaultStaffSignIn(process.env)}
       initialAuthRecovery={readStaffAuthRecovery(query["auth"])}
       initialInstagramResult={readInstagramCallbackResult(query["integration"], query["result"])}
       initialOrganization={typeof organization === "string" ? organization : null}

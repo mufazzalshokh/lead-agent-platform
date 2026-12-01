@@ -160,7 +160,9 @@ export const createApiFromEnvironment = (
       config: web,
       envelopeProtector: createBrowserAuthEnvelopeProtector(web.browserEnvelopeKey),
       identityResolver: identityRuntime,
-      ...(clerk === undefined ? {} : { clerk }),
+      ...(clerk === undefined
+        ? {}
+        : { clerk, clerkPreviewOnly: environment["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true" }),
       invitationAcceptance: {
         accept: async (input) => {
           const lifecycle = createMembershipLifecycle(membershipRuntime, targetProtector, {

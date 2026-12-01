@@ -54,3 +54,11 @@ jobs:
           terraform -chdir=infra/deploy/gcp/staging fmt -check -recursive
           terraform -chdir=infra/deploy/gcp/staging validate
           node .github/scripts/s22-connection-fault-terraform-check.mjs
+
+      - name: Verify offline Clerk staging preview wiring
+        env:
+          TF_IN_AUTOMATION: true
+          TF_INPUT: false
+        run: |
+          terraform -chdir=infra/deploy/gcp/staging test -filter=tests/clerk_preview.tftest.hcl
+          node --test .github/scripts/s22-full-runtime-config-check.test.mjs

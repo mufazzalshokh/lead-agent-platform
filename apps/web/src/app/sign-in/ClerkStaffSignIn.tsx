@@ -15,7 +15,8 @@ type SignInResult = Readonly<{ kind: "workspace"; path: string }> | Readonly<{ k
 export function ClerkStaffSignIn({
   returnTo,
   signInUrl,
-}: Readonly<{ returnTo: string; signInUrl: string }>) {
+  allowSignUp,
+}: Readonly<{ returnTo: string; signInUrl: string; allowSignUp: boolean }>) {
   const { isLoaded, isSignedIn, getToken, sessionId } = useAuth();
   const { signOut } = useClerk();
   const [view, setView] = useState<"loading" | "setup" | "error">("loading");
@@ -83,7 +84,7 @@ export function ClerkStaffSignIn({
         <SignIn
           path="/sign-in"
           routing="path"
-          withSignUp
+          withSignUp={allowSignUp}
           forceRedirectUrl={signInUrl}
           signUpForceRedirectUrl={signInUrl}
         />

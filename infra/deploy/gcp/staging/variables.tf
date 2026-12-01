@@ -362,6 +362,23 @@ variable "auth0_client_id" {
   default     = ""
 }
 
+variable "clerk_staff_preview" {
+  description = "Clerk development issuer and optional Secret Manager version. Set the issuer first to provision the key container, then pin a populated version to enable the preview."
+  type = object({
+    issuer         = string
+    secret_version = optional(string)
+  })
+  default = null
+
+  validation {
+    condition = var.clerk_staff_preview == null ? true : (
+      can(regex("^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.clerk\\.accounts\\.dev$", var.clerk_staff_preview.issuer)) &&
+      (var.clerk_staff_preview.secret_version == null ? true : can(regex("^[1-9][0-9]*$", var.clerk_staff_preview.secret_version)))
+    )
+    error_message = "The Clerk preview requires a development issuer and, when set, a positive numeric secret version."
+  }
+}
+
 variable "telegram_bot_username" {
   description = "Synthetic staging Telegram bot username (not its token)."
   type        = string

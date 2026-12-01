@@ -92,6 +92,95 @@ function configuration(value, block, mask = {}) {
 // Shared schema-aware comparison only; each rollout keeps its own action policy.
 export { configuration as comparableResourceConfiguration };
 
+const clerkSecretName = "lead-agent-staging-clerk-staff-secret-key";
+const clerkSecretAddress = "google_secret_manager_secret.clerk_staff_preview[0]";
+const clerkIamPrefix = "google_secret_manager_secret_iam_member.clerk_staff_preview";
+const clerkEnvironmentNames = new Set([
+  "CLERK_ISSUER",
+  "CLERK_PUBLISHABLE_KEY",
+  "CLERK_SECRET_KEY",
+  "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY",
+]);
+const validSecretVersion = (version) =>
+  typeof version === "string" && /^[1-9][0-9]*$/u.test(version);
+
+function removeReviewedClerkEnvironment(container, workload, preview, after) {
+  const settings = new Map(
+    container.env
+      .filter(({ name }) => clerkEnvironmentNames.has(name))
+      .map((entry) => [entry.name, entry]),
+  );
+  if (workload !== "api" && workload !== "web") {
+    requireSafe(settings.size === 0);
+    return;
+  }
+  const expectedVersion = preview?.secret_version;
+  if ((after && !expectedVersion) || (!after && settings.size === 0)) {
+    requireSafe(settings.size === 0);
+    return;
+  }
+  requireSafe(
+    typeof preview?.issuer === "string" &&
+      /^https:\/\/[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.clerk\.accounts\.dev$/u.test(preview.issuer),
+  );
+  const origin = workload === "api" ? "CLERK_ISSUER" : "CLERK_PUBLISHABLE_KEY";
+  const publishable = `pk_test_${Buffer.from(`${new URL(preview.issuer).hostname}$`).toString("base64")}`;
+  const secret = settings.get("CLERK_SECRET_KEY");
+  const reference = secret?.value_source?.[0]?.secret_key_ref?.[0];
+  requireSafe(
+    settings.size === 3 &&
+      settings.get(origin)?.value === (workload === "api" ? preview.issuer : publishable) &&
+      settings.get("CLERK_STAFF_SIGN_IN_PREVIEW_ONLY")?.value === "true" &&
+      [origin, "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"].every(
+        (name) => !settings.get(name)?.value_source?.length,
+      ) &&
+      (secret?.value == null || secret?.value === "") &&
+      secret?.value_source?.length === 1 &&
+      secret.value_source[0]?.secret_key_ref?.length === 1 &&
+      reference?.secret === clerkSecretName &&
+      validSecretVersion(reference?.version) &&
+      (!after || reference.version === expectedVersion),
+  );
+  container.env = container.env.filter(({ name }) => !clerkEnvironmentNames.has(name));
+}
+
+function verifyClerkSecretCreation(resource, after, variables) {
+  const preview = variables.clerk_staff_preview?.value;
+  const project = variables.project_id?.value;
+  requireSafe(
+    preview != null &&
+      preview.secret_version == null &&
+      project === "lead-agent-stg-739284" &&
+      after.project === project &&
+      resource.change.before === null &&
+      (resource.change.replace_paths ?? []).length === 0,
+  );
+  if (resource.address === clerkSecretAddress) {
+    const replication = after.replication?.[0];
+    const replicas = replication?.user_managed?.[0]?.replicas;
+    requireSafe(
+      after.secret_id === clerkSecretName &&
+        after.replication?.length === 1 &&
+        replication.user_managed?.length === 1 &&
+        !replication.auto?.length &&
+        replicas?.length === 1 &&
+        replicas[0].location === variables.region?.value,
+    );
+    return;
+  }
+  const workload = ["api", "web"].find(
+    (name) => resource.address === `${clerkIamPrefix}["${name}"]`,
+  );
+  requireSafe(
+    workload !== undefined &&
+      after.secret_id === clerkSecretName &&
+      after.role === "roles/secretmanager.secretAccessor" &&
+      after.member ===
+        `serviceAccount:lead-agent-staging-${workload}@${project}.iam.gserviceaccount.com` &&
+      !after.condition?.length,
+  );
+}
+
 function permittedRuntime(configurationValue, workload, variables, after) {
   const value = structuredClone(configurationValue);
   const container =
@@ -104,6 +193,7 @@ function permittedRuntime(configurationValue, workload, variables, after) {
     requireSafe(typeof entry.name === "string" && !environment.has(entry.name));
     environment.set(entry.name, entry.value);
   }
+  removeReviewedClerkEnvironment(container, workload, variables.clerk_staff_preview?.value, after);
   const head = variables.migration_head?.value;
   requireSafe(approvedHeads.has(head));
   requireSafe(
@@ -184,6 +274,7 @@ export function verifyFullRuntimeConfiguration(plan, providerSchema) {
   const seen = new Set();
   let managed = 0;
   let changed = 0;
+  let clerkCreates = 0;
   let readyMigrator = false;
   for (const resource of plan.resource_changes) {
     if (resource.mode !== "managed") continue;
@@ -195,6 +286,12 @@ export function verifyFullRuntimeConfiguration(plan, providerSchema) {
     const change = resource.change;
     const after = configuration(change.after, block, change.after_unknown);
     const workload = runtimeAddresses.get(resource.address);
+    if (change.actions.length === 1 && change.actions[0] === "create") {
+      verifyClerkSecretCreation(resource, after, variables);
+      clerkCreates++;
+      managed++;
+      continue;
+    }
     requireSafe(
       ["update", "no-op"].some(
         (action) => JSON.stringify(change.actions) === JSON.stringify([action]),
@@ -223,8 +320,9 @@ export function verifyFullRuntimeConfiguration(plan, providerSchema) {
     managed++;
   }
   requireSafe(
-    ((changed === 3 && readyMigrator) ||
-      (changed === 4 && variables.migration_head?.value !== "0033_first_owner_signup")) &&
+    (clerkCreates === 0 || clerkCreates === 3) &&
+      ((changed === 3 && readyMigrator) ||
+        (changed === 4 && variables.migration_head?.value !== "0033_first_owner_signup")) &&
       [...runtimeAddresses.keys()].every((address) => seen.has(address)),
   );
   return { managedResources: managed, changedResources: changed };

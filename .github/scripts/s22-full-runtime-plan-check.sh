@@ -18,7 +18,9 @@ jq -e --arg project "$TF_VAR_project_id" --arg region "$TF_VAR_region" \
   --arg migration_head "$TF_VAR_migration_head" \
   --arg journey_mode "$TF_VAR_ai_journey_mode" \
   --arg widget_session "${TF_VAR_ai_journey_widget_session_id:-}" \
-  --arg api_origin "$TF_VAR_api_public_origin" --arg web_origin "$TF_VAR_web_public_origin" '
+  --arg api_origin "$TF_VAR_api_public_origin" --arg web_origin "$TF_VAR_web_public_origin" \
+  --argjson clerk_preview "${TF_VAR_clerk_staff_preview:-null}" '
+  def clerk_config: if . == null then null else {issuer, secret_version} end;
   .variables.project_id.value == $project
     and .variables.region.value == $region
     and .variables.git_commit_sha.value == $commit
@@ -35,6 +37,7 @@ jq -e --arg project "$TF_VAR_project_id" --arg region "$TF_VAR_region" \
          else $widget_session == "" end)
     and .variables.api_public_origin.value == $api_origin
     and .variables.web_public_origin.value == $web_origin
+    and (.variables.clerk_staff_preview.value | clerk_config) == ($clerk_preview | clerk_config)
     and .variables.deploy_runtime.value == "true"
     and .variables.bootstrap_runtime.value == "false"
     and .variables.prepare_migration.value == "true"
@@ -58,6 +61,13 @@ ACTUAL_ACTIONS="$(
     | sort
   ' "$PLAN_JSON"
 )"
+CLERK_PREVIEW_CREATES='["create:google_secret_manager_secret.clerk_staff_preview[0]","create:google_secret_manager_secret_iam_member.clerk_staff_preview[\"api\"]","create:google_secret_manager_secret_iam_member.clerk_staff_preview[\"web\"]"]'
+PREVIEW_ACTIONS="$(jq -cn --argjson actions "$ACTUAL_ACTIONS" --argjson preview "$CLERK_PREVIEW_CREATES" '$actions - ($actions - $preview)')"
+ALL_ACTIONS="$ACTUAL_ACTIONS"
+if [[ "$PREVIEW_ACTIONS" != '[]' ]]; then
+  [[ "$PREVIEW_ACTIONS" == "$CLERK_PREVIEW_CREATES" ]]
+  ACTUAL_ACTIONS="$(jq -cn --argjson actions "$ACTUAL_ACTIONS" --argjson preview "$PREVIEW_ACTIONS" '$actions - $preview')"
+fi
 
 if [[ "$TF_VAR_migration_head" == "0033_first_owner_signup" ]]; then
   [[ "$ACTUAL_ACTIONS" == "$MIGRATION_FIRST_ACTIONS" ]]
@@ -172,6 +182,10 @@ if [[ "$PLAN_MODE" == "reconciliation" ]]; then
   terraform -chdir="$PLAN_DIRECTORY" providers schema -json > "$PROVIDER_SCHEMA"
   node "$(dirname "${BASH_SOURCE[0]}")/s22-full-runtime-config-check.mjs" "$PLAN_JSON" "$PROVIDER_SCHEMA"
 fi
+if [[ "$PREVIEW_ACTIONS" != '[]' ]]; then
+  [[ "$PLAN_MODE" == "reconciliation" ]]
+  CREATE_COUNT=$((CREATE_COUNT + 3))
+fi
 
 printf '%s\n' \
   "full_runtime_plan_mode=$PLAN_MODE" \
@@ -179,7 +193,7 @@ printf '%s\n' \
   "full_runtime_plan_changes=$UPDATE_COUNT" \
   "full_runtime_plan_destroys=0" \
   "full_runtime_plan_replacements=0" \
-  "full_runtime_plan_actions=$ACTUAL_ACTIONS" \
+  "full_runtime_plan_actions=$ALL_ACTIONS" \
   "full_runtime_public_iam_changes=NONE" \
   "full_runtime_migrator_execution=DISABLED" \
   "full_runtime_unexpected_actions=NONE"

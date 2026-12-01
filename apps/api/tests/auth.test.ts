@@ -303,6 +303,54 @@ const finishSignup = async (fixture: ReturnType<typeof createFixture>) => {
 };
 
 describe("Clinic workspace signup", () => {
+  it("limits the Clerk staging preview to mapped staff and preserves their existing membership", async () => {
+    const fixture = createFixture(true, true);
+    const api = createApi({ staffAuth: { ...fixture.dependencies, clerkPreviewOnly: true } });
+    fixture.controls.authenticationLevel = "single_factor";
+    try {
+      const request = {
+        method: "POST" as const,
+        url: "/v1/staff/auth/clerk/session",
+        headers: {
+          origin: STAFF_ORIGIN,
+          "sec-fetch-site": "same-origin",
+          authorization: "Bearer clerk.session.fixture",
+        },
+      };
+      const signedIn = await api.inject({
+        ...request,
+        payload: { return_to: `/staff?organization=${ORGANIZATION_A}` },
+      });
+      expect(signedIn.statusCode).toBe(200);
+      expect(signedIn.json()).toEqual({ workspace_path: `/staff?organization=${ORGANIZATION_A}` });
+      const cookie = cookieHeader([
+        "__Host-lead-session",
+        cookieValue(signedIn.headers, "__Host-lead-session"),
+      ]);
+      const readMembership = (organizationId: OrganizationId) =>
+        api.inject({
+          url: "/v1/staff/me",
+          headers: { "x-organization-context": organizationId, cookie },
+        });
+      const own = await readMembership(ORGANIZATION_A);
+      expect(own.statusCode).toBe(200);
+      expect(own.json()).toMatchObject({
+        data: { user_id: USER_ID, active_organization: { membership_id: MEMBERSHIP_ID } },
+      });
+      expect((await readMembership(ORGANIZATION_B)).statusCode).toBe(403);
+
+      fixture.controls.identityUser = null;
+      const unmapped = await api.inject({ ...request, payload: {} });
+      expect(unmapped.statusCode).toBe(401);
+      const signup = await api.inject({ ...request, payload: { signup: SIGNUP_DETAILS } });
+      expect(signup.statusCode).toBe(401);
+      expect(fixture.controls.signupDetails).toEqual([]);
+    } finally {
+      await api.close();
+      await fixture.api.close();
+    }
+  });
+
   it("exchanges a verified Clerk session for the same application owner session", async () => {
     const fixture = createFixture(true, true);
     fixture.controls.identityUser = null;

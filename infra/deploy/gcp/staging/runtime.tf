@@ -7,6 +7,11 @@ locals {
 
   runtime_migration_head = var.runtime_migration_head != "" ? var.runtime_migration_head : var.migration_head
 
+  clerk_staff_preview_enabled = !var.bootstrap_runtime && try(var.clerk_staff_preview.secret_version != null, false)
+  clerk_staff_preview_mode = local.clerk_staff_preview_enabled ? {
+    CLERK_STAFF_SIGN_IN_PREVIEW_ONLY = "true"
+  } : {}
+
   # Secret Manager responses use the canonical project-number resource name.
   # API and worker must share that exact namespace; do not accept arbitrary aliases.
   channel_credential_resource = "projects/${data.google_project.staging.number}/secrets/${google_secret_manager_secret.channel_credentials.secret_id}"
@@ -60,6 +65,8 @@ locals {
     WIDGET_PUBLIC_API_ORIGIN        = var.web_public_origin
     }, local.api_migration_head == "0033_first_owner_signup" ? {
     AUTH_STAGING_SIMPLE_SIGN_IN = "true"
+    } : {}, local.clerk_staff_preview_mode, local.clerk_staff_preview_enabled ? {
+    CLERK_ISSUER = var.clerk_staff_preview.issuer
   } : {})
 
   api_secret_env = {
@@ -205,6 +212,19 @@ resource "google_cloud_run_v2_service" "api" {
         }
       }
 
+      dynamic "env" {
+        for_each = local.clerk_staff_preview_enabled ? [var.clerk_staff_preview.secret_version] : []
+        content {
+          name = "CLERK_SECRET_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.clerk_staff_preview[0].secret_id
+              version = env.value
+            }
+          }
+        }
+      }
+
       startup_probe {
         initial_delay_seconds = 2
         timeout_seconds       = 3
@@ -240,9 +260,13 @@ resource "google_cloud_run_v2_service" "api" {
       condition     = var.bootstrap_runtime || (var.auth0_issuer != "" && var.auth0_client_id != "" && var.telegram_bot_username != "" && var.instagram_app_id != "")
       error_message = "Full runtime deployment requires the staging Auth0, Telegram and Instagram public identifiers."
     }
+    precondition {
+      condition     = !local.clerk_staff_preview_enabled || local.api_migration_head == "0033_first_owner_signup"
+      error_message = "The password-only Clerk preview requires the reviewed staging first-owner API migration head."
+    }
   }
 
-  depends_on = [google_service_account_iam_member.deployer_act_as]
+  depends_on = [google_service_account_iam_member.deployer_act_as, google_secret_manager_secret_iam_member.clerk_staff_preview]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "api_public" {
@@ -299,10 +323,25 @@ resource "google_cloud_run_v2_service" "web" {
           NEXT_PUBLIC_API_ORIGIN   = var.web_public_origin
           WIDGET_PLATFORM_ORIGIN   = var.web_public_origin
           WIDGET_PUBLIC_API_ORIGIN = var.web_public_origin
-        })
+          }, local.clerk_staff_preview_mode, local.clerk_staff_preview_enabled ? {
+          CLERK_PUBLISHABLE_KEY = "pk_test_${base64encode("${trimprefix(var.clerk_staff_preview.issuer, "https://")}$")}"
+        } : {})
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.clerk_staff_preview_enabled ? [var.clerk_staff_preview.secret_version] : []
+        content {
+          name = "CLERK_SECRET_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.clerk_staff_preview[0].secret_id
+              version = env.value
+            }
+          }
         }
       }
 
@@ -327,7 +366,7 @@ resource "google_cloud_run_v2_service" "web" {
     }
   }
 
-  depends_on = [google_service_account_iam_member.deployer_act_as]
+  depends_on = [google_service_account_iam_member.deployer_act_as, google_secret_manager_secret_iam_member.clerk_staff_preview]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "web_public" {

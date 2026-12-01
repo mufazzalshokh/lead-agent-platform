@@ -29,7 +29,11 @@ export default async function SignInPage({
   return (
     <ClerkProvider publishableKey={key} signInUrl="/sign-in">
       <Suspense fallback={<p role="status">Opening sign-in…</p>}>
-        <ClerkStaffSignIn returnTo={`/staff${search}`} signInUrl={`/sign-in${search}`} />
+        <ClerkStaffSignIn
+          returnTo={`/staff${search}`}
+          signInUrl={`/sign-in${search}`}
+          allowSignUp={process.env["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] !== "true"}
+        />
       </Suspense>
     </ClerkProvider>
   );
