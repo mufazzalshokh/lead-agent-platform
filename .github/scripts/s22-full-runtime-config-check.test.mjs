@@ -73,7 +73,13 @@ const schema = {
         google_sql_database_instance: { block: { attributes: { name: required, tier: optional } } },
         google_secret_manager_secret: {
           block: {
-            attributes: { project: required, secret_id: required },
+            attributes: {
+              project: required,
+              secret_id: required,
+              id: { ...optional, computed: true },
+              expire_time: { ...optional, computed: true },
+              ttl: optional,
+            },
             block_types: {
               replication: nested({
                 block_types: {
@@ -326,6 +332,29 @@ test("allows only initial provisioning for the two private Clerk secret readers"
   );
   assert.throws(
     () => verifyClerkSecretPlan(secretOnly, schema, "https://wrong.clerk.accounts.dev"),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  const computed = structuredClone(secretOnly);
+  const container = computed.resource_changes.find(
+    ({ address }) => address === "google_secret_manager_secret.clerk_staff_preview[0]",
+  );
+  container.change.after_unknown = { id: true, expire_time: true };
+  computed.configuration = {
+    root_module: {
+      resources: [
+        {
+          address: "google_secret_manager_secret.clerk_staff_preview",
+          expressions: { secret_id: { constant_value: clerkPreviewSecret } },
+        },
+      ],
+    },
+  };
+  assert.equal(verifyClerkSecretPlan(computed, schema, clerkPreviewIssuer).managedResources, 3);
+  computed.configuration.root_module.resources[0].expressions.expire_time = {
+    references: ["var.unreviewed_expiry"],
+  };
+  assert.throws(
+    () => verifyClerkSecretPlan(computed, schema, clerkPreviewIssuer),
     /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
   );
   plan.resource_changes.at(-1).change.after.member = "allUsers";

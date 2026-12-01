@@ -160,6 +160,8 @@ function verifyClerkSecretCreation(resource, after, variables) {
     const replicas = replication?.user_managed?.[0]?.replicas;
     requireSafe(
       after.secret_id === clerkSecretName &&
+        after.ttl == null &&
+        after.expire_time == null &&
         after.replication?.length === 1 &&
         replication.user_managed?.length === 1 &&
         !replication.auto?.length &&
@@ -179,6 +181,30 @@ function verifyClerkSecretCreation(resource, after, variables) {
         `serviceAccount:lead-agent-staging-${workload}@${project}.iam.gserviceaccount.com` &&
       !after.condition?.length,
   );
+}
+
+function clerkSecretCreationConfiguration(plan, resource, block) {
+  const { after, after_unknown: unknownFields } = resource.change;
+  const mask = { ...unknownFields };
+  const address = resource.address.replace(/\[[^\]]+\]$/u, "");
+  const source = plan.configuration?.root_module?.resources?.find(
+    (entry) => entry.address === address,
+  );
+  const fields = resource.address === clerkSecretAddress ? ["id", "expire_time"] : ["id"];
+  for (const field of fields) {
+    const attribute = block.attributes?.[field];
+    if (
+      mask[field] === true &&
+      attribute?.optional === true &&
+      attribute.computed === true &&
+      after[field] == null &&
+      source?.expressions &&
+      !Object.hasOwn(source.expressions, field)
+    ) {
+      delete mask[field];
+    }
+  }
+  return configuration(after, block, mask);
 }
 
 function permittedRuntime(configurationValue, workload, variables, after) {
@@ -284,14 +310,18 @@ export function verifyFullRuntimeConfiguration(plan, providerSchema) {
     const block = schemas[resource.type]?.block;
     requireSafe(block !== undefined);
     const change = resource.change;
-    const after = configuration(change.after, block, change.after_unknown);
     const workload = runtimeAddresses.get(resource.address);
     if (change.actions.length === 1 && change.actions[0] === "create") {
-      verifyClerkSecretCreation(resource, after, variables);
+      verifyClerkSecretCreation(
+        resource,
+        clerkSecretCreationConfiguration(plan, resource, block),
+        variables,
+      );
       clerkCreates++;
       managed++;
       continue;
     }
+    const after = configuration(change.after, block, change.after_unknown);
     requireSafe(
       ["update", "no-op"].some(
         (action) => JSON.stringify(change.actions) === JSON.stringify([action]),
@@ -362,7 +392,7 @@ export function verifyClerkSecretPlan(plan, providerSchema, expectedIssuer) {
     );
     verifyClerkSecretCreation(
       resource,
-      configuration(change.after, schemas[resource.type].block, change.after_unknown),
+      clerkSecretCreationConfiguration(plan, resource, schemas[resource.type].block),
       variables,
     );
     creates.add(resource.address);
