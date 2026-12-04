@@ -2,6 +2,7 @@
 
 import { SignIn, useAuth, useClerk, useReverification, useUser } from "@clerk/nextjs";
 import type { OrganizationId } from "@lead-agent/contracts";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { readCsrfCookie } from "../../lib/staff-ui";
@@ -12,6 +13,7 @@ export function ClerkAppointmentStepUp({
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const { user } = useUser();
   const { openUserProfile } = useClerk();
+  const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const query = new URLSearchParams({ organization: organizationId });
@@ -45,7 +47,7 @@ export function ClerkAppointmentStepUp({
     setError(null);
     try {
       if ((await verify()) !== true) throw new Error("Staff verification failed");
-      window.location.assign(workspacePath);
+      router.replace(workspacePath);
     } catch {
       setError(
         "Verification did not finish. Use the Clerk account linked to this workspace and try again.",

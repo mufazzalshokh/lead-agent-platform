@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   StaffAttestCustomerConfirmationInputSchema,
@@ -29,6 +30,7 @@ export function OfflineAppointmentConfirmation({
   request: StaffRequest;
   recordConfirmation: (input: StaffAttestCustomerConfirmationInput) => void;
 }>) {
+  const router = useRouter();
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const localFormat = new Intl.DateTimeFormat(undefined, {
@@ -79,7 +81,7 @@ export function OfflineAppointmentConfirmation({
           disabled={disabled || verifying}
           onClick={() => {
             const query = new URLSearchParams({ mode: "step-up", organization: organizationId });
-            window.location.assign(`/sign-in?${query}`);
+            router.push(`/sign-in?${query}`);
           }}
         >
           Verify with Clerk
