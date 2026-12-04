@@ -136,6 +136,17 @@ preview requires the exact successful 35-migration validation execution.
 Configure the pilot clinic through `STAGING_CLERK_STAFF_PREVIEW` using
 `link_organization_id` after the database has been verified.
 
+The staging Clerk step-up path for offline booking confirmation verifies both
+signed factor ages, the exact linked User, and the current clinic membership
+before rotating the local session. The staff member then records the customer's
+confirmation through the existing audited booking action. The Clerk development
+instance must offer authenticator-app MFA with SMS MFA and Device Trust disabled
+for the pilot. Clerk's factor-age claim does not specify the factor methods, and
+its reverification prompt can fall back to one factor. The Lead Agent API denies
+single-factor proof. Verify enrollment, reverification, session rotation, and
+the booking action in the test clinic before including this path in cutover.
+[Clerk reverification](https://clerk.com/docs/guides/secure/reverification)
+
 ### ADR-008: pg-boss for PostgreSQL-backed background work
 
 **Status:** Accepted

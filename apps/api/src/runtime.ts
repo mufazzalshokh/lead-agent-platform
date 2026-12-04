@@ -140,11 +140,11 @@ export const createApiFromEnvironment = (
         });
   const clerkPreviewOnly = environment["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true";
   const clerkSignupSubject = environment["CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT"];
-  const stagingClerkPreview =
-    clerkPreviewOnly &&
+  const stagingClerkDevelopment =
     environment["DEPLOYMENT_ENVIRONMENT"] === "staging" &&
     environment["CLERK_SECRET_KEY"]?.startsWith("sk_test_") === true &&
     /^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/u.test(environment["CLERK_ISSUER"] ?? "");
+  const stagingClerkPreview = clerkPreviewOnly && stagingClerkDevelopment;
   const clerkPreviewSignupSubject =
     stagingClerkPreview &&
     clerkSignupSubject !== undefined &&
@@ -195,6 +195,7 @@ export const createApiFromEnvironment = (
         ? {}
         : {
             clerk,
+            clerkStepUpEnabled: stagingClerkDevelopment,
             clerkPreviewOnly,
             ...(clerkPreviewSignupSubject === undefined ? {} : { clerkPreviewSignupSubject }),
           }),

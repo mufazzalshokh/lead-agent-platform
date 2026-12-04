@@ -2,7 +2,9 @@ import { ClerkProvider } from "@clerk/nextjs";
 import { OrganizationIdSchema, isSchemaValue } from "@lead-agent/contracts";
 import { Suspense } from "react";
 
+import { isClerkStaffStepUpAvailable } from "../../../lib/staff-sign-in";
 import { readOrganizationContext, readStaffAuthRecovery } from "../../../lib/staff-ui";
+import { ClerkAppointmentStepUp } from "../ClerkAppointmentStepUp";
 import { ClerkOwnerLink } from "../ClerkOwnerLink";
 import { ClerkStaffSignIn } from "../ClerkStaffSignIn";
 
@@ -37,6 +39,23 @@ export default async function SignInPage({
       ? organization
       : null;
   const search = organization === null ? "" : `?organization=${encodeURIComponent(organization)}`;
+  if (parameters["mode"] === "step-up") {
+    return (
+      <ClerkProvider publishableKey={key} signInUrl="/sign-in">
+        {isClerkStaffStepUpAvailable(process.env) &&
+        isSchemaValue(OrganizationIdSchema, organization) ? (
+          <ClerkAppointmentStepUp organizationId={organization} />
+        ) : (
+          <main className="staff-auth-shell">
+            <section className="staff-auth-card">
+              <h1>Verification is unavailable</h1>
+              <a href={`/staff${search}`}>Return to Lead Agent</a>
+            </section>
+          </main>
+        )}
+      </ClerkProvider>
+    );
+  }
   return (
     <ClerkProvider publishableKey={key} signInUrl="/sign-in">
       <Suspense fallback={<p role="status">Opening sign-in…</p>}>

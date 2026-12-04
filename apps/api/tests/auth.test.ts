@@ -108,6 +108,7 @@ type FixtureControls = {
   acceptedOrganizations: OrganizationId[];
   authorizationPurposes: string[];
   authenticationLevel: "mfa" | "single_factor";
+  clerkAuthenticationTime: Date;
   clerkSubject: string;
   identityUser: UserId | null;
   membershipRole: "owner" | "admin" | "staff" | "analyst";
@@ -124,6 +125,7 @@ const createFixture = (stagingSimpleSignIn = false, clerkEnabled = false) => {
     acceptedOrganizations: [],
     authorizationPurposes: [],
     authenticationLevel: "mfa",
+    clerkAuthenticationTime: NOW,
     clerkSubject: CLERK_TEST_SUBJECT,
     identityUser: USER_ID,
     membershipRole: "owner",
@@ -207,9 +209,10 @@ const createFixture = (stagingSimpleSignIn = false, clerkEnabled = false) => {
                 }),
                 verifiedEmailTarget: controls.verifiedEmail,
                 authenticationLevel: controls.authenticationLevel,
-                authenticationTime: NOW,
+                authenticationTime: controls.clerkAuthenticationTime,
               }),
           },
+          clerkStepUpEnabled: stagingSimpleSignIn,
         }
       : {}),
     authorizationResolver: {
@@ -679,6 +682,104 @@ const establishSession = async (fixture: ReturnType<typeof createFixture>) => {
     session: cookieValue(callback.headers, "__Host-lead-session"),
   };
 };
+
+describe("Staging Clerk staff step-up", { timeout: 30_000 }, () => {
+  it("rotates the current session only for fresh MFA from the same User and an active clinic membership", async () => {
+    const fixture = createFixture(true, true);
+    try {
+      const established = await establishSession(fixture);
+      const request = (headers: Readonly<Record<string, string>> = {}) =>
+        fixture.api.inject({
+          method: "POST",
+          url: "/v1/staff/auth/clerk/step-up",
+          headers: {
+            cookie: cookieHeader(
+              ["__Host-lead-session", established.session],
+              ["__Host-lead-csrf", established.csrf],
+            ),
+            authorization: "Bearer clerk.session.fixture",
+            origin: STAFF_ORIGIN,
+            "sec-fetch-site": "same-origin",
+            "x-csrf-token": established.csrf,
+            "x-organization-context": ORGANIZATION_A,
+            ...headers,
+          },
+        });
+
+      expect((await request({ cookie: "" })).statusCode).toBe(401);
+      expect((await request({ origin: "https://other.example.test" })).statusCode).toBe(403);
+      expect((await request({ "x-csrf-token": "x".repeat(43) })).statusCode).toBe(403);
+      expect((await request({ "x-organization-context": ORGANIZATION_B })).statusCode).toBe(403);
+      fixture.controls.membershipStatus = "suspended";
+      expect((await request()).statusCode).toBe(403);
+      fixture.controls.membershipStatus = "active";
+      fixture.controls.identityUser = OTHER_USER_ID;
+      expect((await request()).statusCode).toBe(403);
+      fixture.controls.identityUser = USER_ID;
+      fixture.controls.verifiedEmail = null;
+      expect((await request()).statusCode).toBe(401);
+      fixture.controls.verifiedEmail = "person@example.test";
+
+      fixture.controls.authenticationLevel = "single_factor";
+      const singleFactor = await request();
+      expect(singleFactor.statusCode).toBe(403);
+      expect(singleFactor.json()).toEqual({
+        clerk_error: {
+          type: "forbidden",
+          reason: "reverification-error",
+          metadata: { reverification: "strict_mfa" },
+        },
+      });
+      fixture.controls.authenticationLevel = "mfa";
+      fixture.controls.clerkAuthenticationTime = new Date(
+        NOW.getTime() - SESSION_POLICY.stepUpFreshnessMilliseconds,
+      );
+      expect((await request()).statusCode).toBe(403);
+      expect(fixture.controls.rotationCount).toBe(0);
+
+      fixture.controls.clerkAuthenticationTime = NOW;
+      const accepted = await request();
+      expect(accepted.statusCode).toBe(204);
+      expect(accepted.headers["cache-control"]).toBe("no-store");
+      expect(cookieValue(accepted.headers, "__Host-lead-csrf")).toBe(ROTATED_CSRF);
+      expect(fixture.controls.rotationCount).toBe(1);
+      expect((await request()).statusCode).toBe(401);
+
+      const elevated = await fixture.api.inject({
+        method: "GET",
+        url: "/v1/staff/auth/session",
+        headers: {
+          cookie: cookieHeader([
+            "__Host-lead-session",
+            cookieValue(accepted.headers, "__Host-lead-session"),
+          ]),
+        },
+      });
+      expect(elevated.statusCode).toBe(200);
+      expect(elevated.json()).toMatchObject({
+        assurance: "mfa",
+        assurance_fresh: true,
+        session_id: ROTATED_SESSION_ID,
+        user_id: USER_ID,
+      });
+    } finally {
+      await fixture.api.close();
+    }
+  });
+
+  it("keeps the Clerk step-up exchange disabled outside staging", async () => {
+    const fixture = createFixture(false, true);
+    try {
+      const response = await fixture.api.inject({
+        method: "POST",
+        url: "/v1/staff/auth/clerk/step-up",
+      });
+      expect(response.statusCode).toBe(404);
+    } finally {
+      await fixture.api.close();
+    }
+  });
+});
 
 describe("S6.6 Fastify staff browser authentication", { timeout: 30_000 }, () => {
   it("returns only the currently authorized active organization context from private /me", async () => {

@@ -16,12 +16,16 @@ export function OfflineAppointmentConfirmation({
   offer,
   organizationId,
   disabled,
+  clerkStepUpAvailable,
+  legacyStepUpAvailable,
   request,
   recordConfirmation,
 }: Readonly<{
   offer: NonNullable<StaffAppointmentConfirmation["offline_offer"]>;
   organizationId: string;
   disabled: boolean;
+  clerkStepUpAvailable: boolean;
+  legacyStepUpAvailable: boolean;
   request: StaffRequest;
   recordConfirmation: (input: StaffAttestCustomerConfirmationInput) => void;
 }>) {
@@ -68,14 +72,33 @@ export function OfflineAppointmentConfirmation({
         Offer for {localFormat.format(new Date(offer.start_at))}. Record the customer’s explicit
         acceptance by phone or in person before {localFormat.format(new Date(offer.expires_at))}.
       </p>
-      <button
-        className="secondary-button"
-        type="button"
-        disabled={disabled || verifying}
-        onClick={() => void verify()}
-      >
-        {verifying ? "Opening MFA verification…" : "Verify MFA"}
-      </button>
+      {clerkStepUpAvailable && (
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={disabled || verifying}
+          onClick={() => {
+            const query = new URLSearchParams({ mode: "step-up", organization: organizationId });
+            window.location.assign(`/sign-in?${query}`);
+          }}
+        >
+          Verify with Clerk
+        </button>
+      )}
+      {legacyStepUpAvailable && (
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={disabled || verifying}
+          onClick={() => void verify()}
+        >
+          {verifying
+            ? "Opening MFA verification…"
+            : clerkStepUpAvailable
+              ? "Verify with Auth0"
+              : "Verify MFA"}
+        </button>
+      )}
       <p className="help-text">
         After verifying MFA, reopen this appointment to record confirmation.
       </p>

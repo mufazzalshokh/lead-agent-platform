@@ -172,6 +172,7 @@ export type StaffAuthDependencies = Readonly<{
   envelopeProtector: BrowserAuthEnvelopeProtector;
   identityResolver: ExternalIdentityResolver;
   clerk?: ClerkStaffSessionVerifier;
+  clerkStepUpEnabled?: boolean;
   clerkPreviewOnly?: boolean;
   clerkPreviewSignupSubject?: string;
   clerkOwnerLink?: Readonly<{
@@ -807,6 +808,45 @@ const registerStaffAuth = async (
 
   const clerk = dependencies.clerk;
   const clerkOwnerLink = dependencies.clerkOwnerLink;
+  if (clerk !== undefined && dependencies.clerkStepUpEnabled === true) {
+    api.post(STAFF_AUTH_PREFIX + "/clerk/step-up", { bodyLimit: 256 }, async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      const { session, credential } = await requireMutationSession(request, reply, false);
+      const organizationId = request.headers["x-organization-context"];
+      if (!isSchemaValue(OrganizationIdSchema, organizationId))
+        throw new AuthorizationDeniedError();
+      await resolveAuthorizationContext(
+        session,
+        organizationId,
+        dependencies.authorizationResolver,
+      );
+
+      const proof = await verifyClerkRequest(request, clerk);
+      if (proof.verifiedEmailTarget === null) throw new OidcCredentialInvalidError();
+      const authentication = await authenticateValidatedExternalIdentity(
+        proof.identity,
+        dependencies.identityResolver,
+      );
+      if (authentication.userId !== session.userId) throw new AuthorizationDeniedError();
+
+      const now = clock();
+      const evidence = createSessionAuthenticationEvidence(authentication, proof);
+      if (!isFreshStepUp(evidence, now)) {
+        // Clerk's useReverification response format. Its retry must pass the same server checks.
+        await reply.code(403).send({
+          clerk_error: {
+            type: "forbidden",
+            reason: "reverification-error",
+            metadata: { reverification: "strict_mfa" },
+          },
+        });
+        return;
+      }
+      const rotated = await dependencies.sessions.rotateSession(credential.sessionToken, evidence);
+      setApplicationCookies(reply, dependencies.envelopeProtector, rotated, now);
+      await reply.code(204).send();
+    });
+  }
   if (
     clerk !== undefined &&
     dependencies.clerkPreviewOnly === true &&

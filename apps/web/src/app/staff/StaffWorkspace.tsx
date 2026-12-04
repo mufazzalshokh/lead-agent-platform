@@ -135,12 +135,14 @@ const messageClass = (message: RecordValue): string => {
 export function StaffWorkspace({
   apiOrigin,
   clerkSignInEnabled = false,
+  clerkStepUpAvailable = false,
   initialAuthRecovery,
   initialInstagramResult,
   initialOrganization,
 }: Readonly<{
   apiOrigin: string;
   clerkSignInEnabled?: boolean;
+  clerkStepUpAvailable?: boolean;
   initialAuthRecovery: StaffAuthRecovery | null;
   initialInstagramResult: InstagramCallbackResult | null;
   initialOrganization: string | null;
@@ -941,6 +943,8 @@ export function StaffWorkspace({
                         offer={offlineOffer}
                         organizationId={organizationId}
                         disabled={working || !versionsCurrent}
+                        clerkStepUpAvailable={clerkStepUpAvailable}
+                        legacyStepUpAvailable={!clerkStepUpAvailable || !clerkSignInEnabled}
                         request={request}
                         recordConfirmation={(input) =>
                           void mutate(
