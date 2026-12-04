@@ -96,6 +96,36 @@ resource "google_secret_manager_secret" "channel_credentials" {
   }
 }
 
+resource "google_secret_manager_secret" "clerk_staff_preview" {
+  count = var.clerk_staff_preview == null ? 0 : 1
+
+  project   = var.project_id
+  secret_id = "${local.name_prefix}-clerk-staff-secret-key"
+  labels    = local.common_labels
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  replication {
+    user_managed {
+      replicas { location = var.region }
+    }
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "clerk_staff_preview" {
+  for_each = var.clerk_staff_preview == null ? {} : {
+    api = google_service_account.api.email
+    web = google_service_account.web.email
+  }
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.clerk_staff_preview[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${each.value}"
+}
+
 resource "google_service_account" "api" {
   project      = var.project_id
   account_id   = "${local.name_prefix}-api"
@@ -204,4 +234,25 @@ resource "google_secret_manager_secret_iam_member" "channel_credentials_write" {
   secret_id = google_secret_manager_secret.channel_credentials.secret_id
   role      = "roles/secretmanager.secretVersionManager"
   member    = "serviceAccount:${each.value}"
+}
+
+resource "google_secret_manager_secret_iam_member" "deployer_temporary_instagram_verify_access" {
+  count = var.temporary_instagram_verifier_access_enabled ? 1 : 0
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.runtime["instagram-webhook-verify-token"].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${var.deployer_service_account_email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "deployer_temporary_telegram_verify_access" {
+  for_each = var.temporary_telegram_verifier_access_enabled ? toset([
+    "telegram-bot-token",
+    "telegram-webhook-secret",
+  ]) : toset([])
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.runtime[each.value].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${var.deployer_service_account_email}"
 }

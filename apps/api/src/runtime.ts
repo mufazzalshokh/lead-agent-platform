@@ -8,7 +8,9 @@ import {
   loadInstagramPlatformConfig,
   loadWidgetSecurityConfig,
   loadWidgetEmbedConfig,
+  loadS22ConnectionFaultProfile,
 } from "@lead-agent/config";
+import { OrganizationIdSchema, isSchemaValue } from "@lead-agent/contracts";
 import {
   createAuthorizationDatabaseRuntime,
   createIdentityDatabaseRuntime,
@@ -20,25 +22,33 @@ import {
 import {
   createAuth0BrowserOidcClient,
   createAuth0OidcIdentityVerifier,
+  createClerkStaffSessionVerifier,
 } from "@lead-agent/integrations";
 import {
   createApplicationSessionLifecycle,
   createBrowserAuthEnvelopeProtector,
+  createCustomerDataProtection,
   createInvitationEmailTargetProtector,
   createMembershipLifecycle,
 } from "@lead-agent/security";
 import type { FastifyInstance } from "fastify";
 
 import { createApi, STAFF_AUTH_LOG_REDACTION_PATHS } from "./auth/plugin.js";
+import { WIDGET_LOG_REDACTION_PATHS } from "./widget/plugin.js";
 import { createStaffConfigurationDependencies } from "./configuration/composition.js";
 import { createStaffOperationsDependencies } from "./staff/composition.js";
 import { createS9ConversationComposition } from "./conversations/composition.js";
-import { createWidgetDependencies } from "./widget/composition.js";
+import {
+  createStaffWidgetManagementDependencies,
+  createWidgetDependencies,
+} from "./widget/composition.js";
+import { createStaffS22WidgetCohortDependencies } from "./staff/s22-widget-cohort-composition.js";
 import { createTelegramApiComposition } from "./telegram/composition.js";
 import { createInstagramApiComposition } from "./instagram/composition.js";
 import type { CredentialSecretStore } from "@lead-agent/application";
 import { createOperationalMetrics } from "@lead-agent/observability";
 import { createStaffAnalyticsDependencies } from "./analytics/composition.js";
+import { createS22SessionProbe } from "./diagnostics/s22-connection-fault.js";
 
 const requireEnvironment = (environment: NodeJS.ProcessEnv, name: string): string => {
   const value = environment[name];
@@ -120,16 +130,75 @@ export const createApiFromEnvironment = (
   const oidcVerifier = createAuth0OidcIdentityVerifier(
     createAuth0OidcVerifierConfig({ audience: web.clientId, issuer: web.issuer }),
   );
+  const clerk =
+    environment["CLERK_ISSUER"] === undefined && environment["CLERK_SECRET_KEY"] === undefined
+      ? undefined
+      : createClerkStaffSessionVerifier({
+          issuer: requireEnvironment(environment, "CLERK_ISSUER"),
+          apiKey: requireEnvironment(environment, "CLERK_SECRET_KEY"),
+          staffOrigin: web.staffApplicationOrigin,
+        });
+  const clerkPreviewOnly = environment["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] === "true";
+  const clerkSignupSubject = environment["CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT"];
+  const stagingClerkDevelopment =
+    environment["DEPLOYMENT_ENVIRONMENT"] === "staging" &&
+    environment["CLERK_SECRET_KEY"]?.startsWith("sk_test_") === true &&
+    /^https:\/\/[a-z0-9-]+\.clerk\.accounts\.dev$/u.test(environment["CLERK_ISSUER"] ?? "");
+  const stagingClerkPreview = clerkPreviewOnly && stagingClerkDevelopment;
+  const clerkPreviewSignupSubject =
+    stagingClerkPreview &&
+    clerkSignupSubject !== undefined &&
+    /^user_[A-Za-z0-9]{1,128}$/u.test(clerkSignupSubject)
+      ? clerkSignupSubject
+      : undefined;
+  const clerkLinkOrganization = environment["CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID"];
+  const faultProfile = loadS22ConnectionFaultProfile(environment);
+  const sessionConnectionProbe =
+    faultProfile.state === "ready"
+      ? createS22SessionProbe(
+          faultProfile.profile,
+          authenticationDatabase,
+          environment,
+          (receipt) => api.log.info(receipt, "Bounded staging connection probe"),
+        )
+      : undefined;
   const api = createApi({
     logger: {
       level: "info",
-      redact: { censor: "[REDACTED]", paths: [...STAFF_AUTH_LOG_REDACTION_PATHS] },
+      redact: {
+        censor: "[REDACTED]",
+        paths: [...STAFF_AUTH_LOG_REDACTION_PATHS, ...WIDGET_LOG_REDACTION_PATHS],
+      },
     },
     staffAuth: {
       authorizationResolver: authorizationRuntime,
       config: web,
       envelopeProtector: createBrowserAuthEnvelopeProtector(web.browserEnvelopeKey),
       identityResolver: identityRuntime,
+      ...(stagingClerkPreview && isSchemaValue(OrganizationIdSchema, clerkLinkOrganization)
+        ? {
+            clerkOwnerLink: {
+              organizationId: clerkLinkOrganization,
+              link: ({ userId, organizationId, membershipId }, identity, audit) =>
+                identityRuntime.linkFirstOwnerClerkIdentity({
+                  userId,
+                  organizationId,
+                  membershipId,
+                  priorIssuer: web.issuer,
+                  identity,
+                  audit,
+                }),
+            },
+          }
+        : {}),
+      ...(clerk === undefined
+        ? {}
+        : {
+            clerk,
+            clerkStepUpEnabled: stagingClerkDevelopment,
+            clerkPreviewOnly,
+            ...(clerkPreviewSignupSubject === undefined ? {} : { clerkPreviewSignupSubject }),
+          }),
       invitationAcceptance: {
         accept: async (input) => {
           const lifecycle = createMembershipLifecycle(membershipRuntime, targetProtector, {
@@ -147,10 +216,20 @@ export const createApiFromEnvironment = (
       oidcClient: createAuth0BrowserOidcClient(web),
       oidcVerifier,
       sessions: createApplicationSessionLifecycle(sessionRuntime),
+      signup: identityRuntime,
+      ...(sessionConnectionProbe === undefined ? {} : { sessionConnectionProbe }),
     },
     staffConfiguration: createStaffConfigurationDependencies(tenantRuntime, web.browserEnvelopeKey),
-    staffOperations: createStaffOperationsDependencies(tenantRuntime, web.browserEnvelopeKey),
+    staffOperations: createStaffOperationsDependencies(
+      tenantRuntime,
+      web.browserEnvelopeKey,
+      createCustomerDataProtection(customerDataConfig),
+    ),
     staffAnalytics: createStaffAnalyticsDependencies(tenantRuntime, metrics),
+    staffWidgetManagement: createStaffWidgetManagementDependencies(tenantRuntime),
+    ...(environment["DEPLOYMENT_ENVIRONMENT"] === "staging"
+      ? { staffS22WidgetCohort: createStaffS22WidgetCohortDependencies(tenantRuntime) }
+      : {}),
     staffConversations: conversations.staff,
     staffTelegram: telegram.staff,
     telegramWebhook: telegram.webhook,
@@ -166,8 +245,18 @@ export const createApiFromEnvironment = (
       metrics,
     ),
   });
+  if (faultProfile.state === "not_admitted") {
+    api.log.warn(
+      { operation: "s22_connection_fault", outcome: "not_admitted" },
+      "Connection probe disabled",
+    );
+  }
+  if (sessionConnectionProbe !== undefined) {
+    api.addHook("onReady", () => sessionConnectionProbe.start());
+  }
   api.addHook("onClose", async () => {
     await Promise.all([
+      sessionConnectionProbe?.close(),
       membershipRuntime.close(),
       authorizationRuntime.close(),
       identityRuntime.close(),

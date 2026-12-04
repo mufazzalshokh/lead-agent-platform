@@ -5,40 +5,75 @@ locals {
     "require('http').createServer((_,response)=>{response.writeHead(200,{'content-type':'text/plain'});response.end('ok')}).listen(process.env.PORT||8080,'0.0.0.0')",
   ]
 
+  runtime_migration_head = var.runtime_migration_head != "" ? var.runtime_migration_head : var.migration_head
+
+  clerk_staff_preview_enabled = !var.bootstrap_runtime && try(var.clerk_staff_preview.secret_version != null, false)
+  clerk_staff_preview_mode = local.clerk_staff_preview_enabled ? {
+    CLERK_STAFF_SIGN_IN_PREVIEW_ONLY = "true"
+  } : {}
+  clerk_owner_link_env = local.clerk_staff_preview_enabled && try(var.clerk_staff_preview.link_organization_id != null, false) ? {
+    CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID = var.clerk_staff_preview.link_organization_id
+  } : {}
+  first_owner_signup_available = contains(["0033_first_owner_signup", "0034_clerk_first_owner_link"], local.api_migration_head)
+
+  # Secret Manager responses use the canonical project-number resource name.
+  # API and worker must share that exact namespace; do not accept arbitrary aliases.
+  channel_credential_resource = "projects/${data.google_project.staging.number}/secrets/${google_secret_manager_secret.channel_credentials.secret_id}"
+
   provenance_env = {
     DEPLOYMENT_ENVIRONMENT    = var.environment
     DEPLOYMENT_GIT_SHA        = var.git_commit_sha
-    DEPLOYMENT_MIGRATION_HEAD = var.migration_head
+    DEPLOYMENT_MIGRATION_HEAD = local.runtime_migration_head
     DEPLOYMENT_TIMESTAMP      = var.deployment_timestamp
   }
+
+  api_git_commit_sha = var.api_git_commit_sha != "" ? var.api_git_commit_sha : var.git_commit_sha
+  api_deployment_timestamp = (
+    var.api_deployment_timestamp != "" ? var.api_deployment_timestamp : var.deployment_timestamp
+  )
+  api_migration_head = var.api_migration_head != "" ? var.api_migration_head : local.runtime_migration_head
+  api_provenance_env = merge(local.provenance_env, {
+    DEPLOYMENT_GIT_SHA        = local.api_git_commit_sha
+    DEPLOYMENT_IMAGE_DIGEST   = var.api_image
+    DEPLOYMENT_MIGRATION_HEAD = local.api_migration_head
+    DEPLOYMENT_TIMESTAMP      = local.api_deployment_timestamp
+  })
 
   migrator_git_commit_sha = var.migrator_git_commit_sha != "" ? var.migrator_git_commit_sha : var.git_commit_sha
   migrator_deployment_timestamp = (
     var.migrator_deployment_timestamp != "" ? var.migrator_deployment_timestamp : var.deployment_timestamp
   )
   migrator_provenance_env = merge(local.provenance_env, {
-    DEPLOYMENT_GIT_SHA   = local.migrator_git_commit_sha
-    DEPLOYMENT_TIMESTAMP = local.migrator_deployment_timestamp
+    DEPLOYMENT_GIT_SHA        = local.migrator_git_commit_sha
+    DEPLOYMENT_MIGRATION_HEAD = var.migration_head
+    DEPLOYMENT_TIMESTAMP      = local.migrator_deployment_timestamp
   })
 
-  api_plain_env = merge(local.provenance_env, {
+  api_plain_env = merge(local.api_provenance_env, {
     APP_ENV                         = "production"
-    AUTH0_CALLBACK_URI              = "${var.api_public_origin}/v1/staff/auth/callback"
+    AUTH0_CALLBACK_URI              = "${var.web_public_origin}/v1/staff/auth/callback"
     AUTH0_CLIENT_ID                 = var.auth0_client_id
     AUTH0_ISSUER                    = var.auth0_issuer
     AUTH_PRODUCTION_MFA_REQUIRED    = "true"
-    CREDENTIAL_SECRET_RESOURCE      = google_secret_manager_secret.channel_credentials.id
+    CREDENTIAL_SECRET_RESOURCE      = local.channel_credential_resource
     CUSTOMER_DATA_ENCRYPTION_KEY_ID = "s22-staging-v1"
+    HOST                            = "0.0.0.0"
     INSTAGRAM_APP_ID                = var.instagram_app_id
     INSTAGRAM_GRAPH_API_VERSION     = var.instagram_graph_api_version
-    INSTAGRAM_OAUTH_REDIRECT_URI    = "${var.api_public_origin}/v1/integrations/instagram/callback"
+    INSTAGRAM_OAUTH_REDIRECT_URI    = "${var.web_public_origin}/v1/integrations/instagram/callback"
     STAFF_ALLOWED_ORIGINS           = var.web_public_origin
     STAFF_APPLICATION_ORIGIN        = var.web_public_origin
     TELEGRAM_BOT_USERNAME           = var.telegram_bot_username
-    TELEGRAM_WEBHOOK_URL            = "${var.api_public_origin}/v1/webhooks/telegram"
+    TELEGRAM_WEBHOOK_URL            = "${var.web_public_origin}/v1/webhooks/telegram"
     WIDGET_PLATFORM_ORIGIN          = var.web_public_origin
-    WIDGET_PUBLIC_API_ORIGIN        = var.api_public_origin
-  })
+    WIDGET_PUBLIC_API_ORIGIN        = var.web_public_origin
+    }, local.first_owner_signup_available ? {
+    AUTH_STAGING_SIMPLE_SIGN_IN = "true"
+    } : {}, local.clerk_staff_preview_mode, local.clerk_owner_link_env, local.clerk_staff_preview_enabled ? {
+    CLERK_ISSUER = var.clerk_staff_preview.issuer
+    } : {}, local.clerk_staff_preview_enabled && try(var.clerk_staff_preview.signup_subject != null, false) ? {
+    CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT = var.clerk_staff_preview.signup_subject
+  } : {})
 
   api_secret_env = {
     AUTH0_CLIENT_SECRET              = "auth0-client-secret"
@@ -58,17 +93,28 @@ locals {
     WIDGET_SIGNING_KEY               = "widget-signing-key"
   }
 
+  # Keys are public and independent of the sensitive profile. Never merge this
+  # value into api_plain_env or declassify it to construct for_each keys.
+  connection_fault_env = {
+    S22_CONNECTION_FAULT_PROFILE = var.s22_connection_fault_profile
+    GOOGLE_CLOUD_PROJECT         = var.project_id
+    GOOGLE_CLOUD_REGION          = var.region
+  }
+
   worker_plain_env = merge(local.provenance_env, {
+    AI_JOURNEY_MODE                 = var.ai_journey_mode
     AI_MODEL                        = "gemini-3.8-flash"
     AI_PROVIDER                     = "gemini"
     AI_REQUEST_TIMEOUT_MS           = "15000"
-    CREDENTIAL_SECRET_RESOURCE      = google_secret_manager_secret.channel_credentials.id
+    CREDENTIAL_SECRET_RESOURCE      = local.channel_credential_resource
     CUSTOMER_DATA_ENCRYPTION_KEY_ID = "s22-staging-v1"
     INSTAGRAM_APP_ID                = var.instagram_app_id
     INSTAGRAM_GRAPH_API_VERSION     = var.instagram_graph_api_version
-    INSTAGRAM_OAUTH_REDIRECT_URI    = "${var.api_public_origin}/v1/integrations/instagram/callback"
+    INSTAGRAM_OAUTH_REDIRECT_URI    = "${var.web_public_origin}/v1/integrations/instagram/callback"
     TELEGRAM_BOT_USERNAME           = var.telegram_bot_username
-    TELEGRAM_WEBHOOK_URL            = "${var.api_public_origin}/v1/webhooks/telegram"
+    TELEGRAM_WEBHOOK_URL            = "${var.web_public_origin}/v1/webhooks/telegram"
+    }, var.ai_journey_widget_session_id == "" ? {} : {
+    AI_JOURNEY_WIDGET_SESSION_ID = var.ai_journey_widget_session_id
   })
 
   worker_secret_env = {
@@ -93,10 +139,15 @@ locals {
 
   deployment_labels = merge(local.common_labels, {
     git-sha        = var.deploy_runtime ? substr(var.git_commit_sha, 0, 12) : "foundation"
-    migration-head = replace(var.migration_head, "_", "-")
+    migration-head = replace(local.runtime_migration_head, "_", "-")
+  })
+  api_deployment_labels = merge(local.deployment_labels, {
+    git-sha        = var.deploy_runtime ? substr(local.api_git_commit_sha, 0, 12) : "foundation"
+    migration-head = replace(local.api_migration_head, "_", "-")
   })
   migrator_deployment_labels = merge(local.deployment_labels, {
-    git-sha = substr(local.migrator_git_commit_sha, 0, 12)
+    git-sha        = substr(local.migrator_git_commit_sha, 0, 12)
+    migration-head = replace(var.migration_head, "_", "-")
   })
 }
 
@@ -108,7 +159,7 @@ resource "google_cloud_run_v2_service" "api" {
   location            = var.region
   deletion_protection = true
   ingress             = "INGRESS_TRAFFIC_ALL"
-  labels              = local.deployment_labels
+  labels              = local.api_deployment_labels
 
   template {
     service_account                  = google_service_account.api.email
@@ -147,6 +198,14 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       dynamic "env" {
+        for_each = var.s22_connection_fault_enabled ? toset(["S22_CONNECTION_FAULT_PROFILE", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_REGION"]) : toset([])
+        content {
+          name  = env.value
+          value = local.connection_fault_env[env.value]
+        }
+      }
+
+      dynamic "env" {
         for_each = var.bootstrap_runtime ? {} : local.api_secret_env
         content {
           name = env.key
@@ -154,6 +213,19 @@ resource "google_cloud_run_v2_service" "api" {
             secret_key_ref {
               secret  = google_secret_manager_secret.runtime[env.value].secret_id
               version = "latest"
+            }
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.clerk_staff_preview_enabled ? [var.clerk_staff_preview.secret_version] : []
+        content {
+          name = "CLERK_SECRET_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.clerk_staff_preview[0].secret_id
+              version = env.value
             }
           }
         }
@@ -194,9 +266,17 @@ resource "google_cloud_run_v2_service" "api" {
       condition     = var.bootstrap_runtime || (var.auth0_issuer != "" && var.auth0_client_id != "" && var.telegram_bot_username != "" && var.instagram_app_id != "")
       error_message = "Full runtime deployment requires the staging Auth0, Telegram and Instagram public identifiers."
     }
+    precondition {
+      condition     = !local.clerk_staff_preview_enabled || local.first_owner_signup_available
+      error_message = "The password-only Clerk preview requires the reviewed staging first-owner API migration head."
+    }
+    precondition {
+      condition     = length(local.clerk_owner_link_env) == 0 || local.api_migration_head == "0034_clerk_first_owner_link"
+      error_message = "The existing-owner Clerk pilot requires the applied owner-link migration."
+    }
   }
 
-  depends_on = [google_service_account_iam_member.deployer_act_as]
+  depends_on = [google_service_account_iam_member.deployer_act_as, google_secret_manager_secret_iam_member.clerk_staff_preview]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "api_public" {
@@ -249,12 +329,29 @@ resource "google_cloud_run_v2_service" "web" {
 
       dynamic "env" {
         for_each = var.bootstrap_runtime ? {} : merge(local.provenance_env, {
-          NEXT_PUBLIC_API_ORIGIN   = var.api_public_origin
-          WIDGET_PUBLIC_API_ORIGIN = var.api_public_origin
-        })
+          API_INTERNAL_ORIGIN      = var.api_public_origin
+          NEXT_PUBLIC_API_ORIGIN   = var.web_public_origin
+          WIDGET_PLATFORM_ORIGIN   = var.web_public_origin
+          WIDGET_PUBLIC_API_ORIGIN = var.web_public_origin
+          }, local.clerk_staff_preview_mode, local.clerk_owner_link_env, local.clerk_staff_preview_enabled ? {
+          CLERK_PUBLISHABLE_KEY = "pk_test_${base64encode("${trimprefix(var.clerk_staff_preview.issuer, "https://")}$")}"
+        } : {})
         content {
           name  = env.key
           value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.clerk_staff_preview_enabled ? [var.clerk_staff_preview.secret_version] : []
+        content {
+          name = "CLERK_SECRET_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.clerk_staff_preview[0].secret_id
+              version = env.value
+            }
+          }
         }
       }
 
@@ -279,7 +376,7 @@ resource "google_cloud_run_v2_service" "web" {
     }
   }
 
-  depends_on = [google_service_account_iam_member.deployer_act_as]
+  depends_on = [google_service_account_iam_member.deployer_act_as, google_secret_manager_secret_iam_member.clerk_staff_preview]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "web_public" {

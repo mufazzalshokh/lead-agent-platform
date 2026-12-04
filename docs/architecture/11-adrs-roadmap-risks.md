@@ -96,6 +96,57 @@ identity lifecycle, mandatory production MFA, 15-minute step-up, bounded local
 sessions, invitation/recovery, and revocation require the S6 contracts and
 security gate. Auth0 access/refresh tokens are not persisted by default.
 
+On 30 November 2026 the owner selected Clerk for staff sign-in, email
+verification, and recovery. Provide one email-and-password
+entry at `/sign-in`. Lead Agent still owns the exact issuer/subject-to-User
+binding, membership authorization, and revocable application session. Clerk
+organization claims and email addresses do not grant clinic membership.
+
+The preview exchanges a verified Clerk session for an existing Lead Agent
+session or completes first-owner registration. Before cutover, establish
+explicit, audited Clerk subject bindings for existing users, verify regular
+sign-in, onboarding, invitations, and sensitive-action step-up on staging,
+and remove the legacy sign-in entry and its runtime credential requirements.
+Existing provider records may be retained for audits and controlled recovery.
+User migration and live cutover follow the staging checks.
+
+On 2 December 2026, a disposable Clerk account completed email verification
+using the development instance's test code. After the staging rollout, it
+created a clinic through the preview and returned to the same clinic as the
+same owner using email and password in a fresh Chromium session. Both sessions
+received HTTP 200 for their own membership and HTTP 403 for another clinic.
+Both logout requests returned HTTP 204, followed by HTTP 401 for the same
+membership read. The disposable Clerk account was deleted and its absence was
+verified with the provider. Existing-owner migration and the switch to Clerk
+for regular sign-in remain open.
+[Staging rollout](https://github.com/mufazzalshokh/lead-agent-platform/actions/runs/46731528300)
+
+The existing-owner pilot uses migration `0034_clerk_first_owner_link` and the
+same `CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID` on the staging API and Web.
+The owner opens the clinic-specific Clerk sign-in page in link mode, completes
+fresh MFA for the current Lead Agent session, and explicitly confirms the
+verified Clerk account. The transaction rechecks the original first-owner
+registration and active membership, stores the exact Clerk issuer and subject
+against the same User, and records one `external_identity.linked` audit event.
+The original identity stays available during the pilot.
+
+The staging rollout installs just the pinned migrator first and validates
+PostgreSQL 17 before and after applying migration `0034`. The API and Web
+preview requires the exact successful 35-migration validation execution.
+Configure the pilot clinic through `STAGING_CLERK_STAFF_PREVIEW` using
+`link_organization_id` after the database has been verified.
+
+The staging Clerk step-up path for offline booking confirmation verifies both
+signed factor ages, the exact linked User, and the current clinic membership
+before rotating the local session. The staff member then records the customer's
+confirmation through the existing audited booking action. The Clerk development
+instance must offer authenticator-app MFA with SMS MFA and Device Trust disabled
+for the pilot. Clerk's factor-age claim does not specify the factor methods, and
+its reverification prompt can fall back to one factor. The Lead Agent API denies
+single-factor proof. Verify enrollment, reverification, session rotation, and
+the booking action in the test clinic before including this path in cutover.
+[Clerk reverification](https://clerk.com/docs/guides/secure/reverification)
+
 ### ADR-008: pg-boss for PostgreSQL-backed background work
 
 **Status:** Accepted

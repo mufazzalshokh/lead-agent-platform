@@ -110,6 +110,27 @@ isolated staging Auth0, Telegram, Instagram, and Gemini credentials. The
 `channel-credentials` secret itself receives no initial placeholder version; the
 application creates versions through `CredentialSecretStore`.
 
+### Clerk staff sign-in preview
+
+Set the staging environment variable `STAGING_CLERK_STAFF_PREVIEW` to a JSON object
+with the claimed development `issuer`, such as
+`{"issuer":"https://example.clerk.accounts.dev"}`. Use `phase=clerk-secret` to
+plan provisioning `lead-agent-staging-clerk-staff-secret-key` and grant the staging
+API and Web service accounts access to that one secret. The reviewed plan has three
+creates and no service revisions. The Terraform plan carries the secret
+reference. Load a development key version through the same owner-controlled process
+described above.
+
+Set `secret_version` in the JSON object to the enabled numeric version as a string.
+Prepare a fresh `clerk-preview` saved plan with API and Web images that support
+`CLERK_STAFF_SIGN_IN_PREVIEW_ONLY`. Apply the exact approved plan. Pilot owners use
+`/sign-in?organization=<existing-workspace-id>` after their exact Clerk subject has
+been bound to their existing Lead Agent user. The regular staff and signup entry
+points continue to use Auth0. The preview rejects unmapped Clerk identities and
+clinic creation requests. Removing `secret_version` in a new approved plan disables
+the preview and retains the secret container for recovery. The preview plan updates
+only API and Web. The worker and migration job stay on their existing revisions.
+
 ## 5. Immutable images and URL bootstrap
 
 After foundation succeeds, dispatch `Build staging images` for an exact commit already
@@ -127,8 +148,8 @@ Instagram redirect, and Widget test origin only against these staging URLs.
 Plan/review/apply the `migration` phase with the migrator digest. API and Web remain on
 health-only revisions. The workflow executes the one-shot job once and requires exit
 code zero. Its sanitized structured record must show environment `staging`, exact Git
-SHA, migrator digest, migration count `30`, and head
-`0029_s21_thread_automation_controls`. Confirm the database has 52 production tables
+SHA, migrator digest, migration count `32`, and head
+`0031_s22_widget_inbound_route_management`. Confirm the database has 52 production tables
 and the frozen FORCE-RLS manifest before proceeding.
 
 Plan/review/apply the `full` phase only after migration proof. This activates the real
