@@ -11,6 +11,10 @@ locals {
   clerk_staff_preview_mode = local.clerk_staff_preview_enabled ? {
     CLERK_STAFF_SIGN_IN_PREVIEW_ONLY = "true"
   } : {}
+  clerk_owner_link_env = local.clerk_staff_preview_enabled && try(var.clerk_staff_preview.link_organization_id != null, false) ? {
+    CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID = var.clerk_staff_preview.link_organization_id
+  } : {}
+  first_owner_signup_available = contains(["0033_first_owner_signup", "0034_clerk_first_owner_link"], local.api_migration_head)
 
   # Secret Manager responses use the canonical project-number resource name.
   # API and worker must share that exact namespace; do not accept arbitrary aliases.
@@ -63,9 +67,9 @@ locals {
     TELEGRAM_WEBHOOK_URL            = "${var.web_public_origin}/v1/webhooks/telegram"
     WIDGET_PLATFORM_ORIGIN          = var.web_public_origin
     WIDGET_PUBLIC_API_ORIGIN        = var.web_public_origin
-    }, local.api_migration_head == "0033_first_owner_signup" ? {
+    }, local.first_owner_signup_available ? {
     AUTH_STAGING_SIMPLE_SIGN_IN = "true"
-    } : {}, local.clerk_staff_preview_mode, local.clerk_staff_preview_enabled ? {
+    } : {}, local.clerk_staff_preview_mode, local.clerk_owner_link_env, local.clerk_staff_preview_enabled ? {
     CLERK_ISSUER = var.clerk_staff_preview.issuer
     } : {}, local.clerk_staff_preview_enabled && try(var.clerk_staff_preview.signup_subject != null, false) ? {
     CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT = var.clerk_staff_preview.signup_subject
@@ -263,8 +267,12 @@ resource "google_cloud_run_v2_service" "api" {
       error_message = "Full runtime deployment requires the staging Auth0, Telegram and Instagram public identifiers."
     }
     precondition {
-      condition     = !local.clerk_staff_preview_enabled || local.api_migration_head == "0033_first_owner_signup"
+      condition     = !local.clerk_staff_preview_enabled || local.first_owner_signup_available
       error_message = "The password-only Clerk preview requires the reviewed staging first-owner API migration head."
+    }
+    precondition {
+      condition     = length(local.clerk_owner_link_env) == 0 || local.api_migration_head == "0034_clerk_first_owner_link"
+      error_message = "The existing-owner Clerk pilot requires the applied owner-link migration."
     }
   }
 
@@ -325,7 +333,7 @@ resource "google_cloud_run_v2_service" "web" {
           NEXT_PUBLIC_API_ORIGIN   = var.web_public_origin
           WIDGET_PLATFORM_ORIGIN   = var.web_public_origin
           WIDGET_PUBLIC_API_ORIGIN = var.web_public_origin
-          }, local.clerk_staff_preview_mode, local.clerk_staff_preview_enabled ? {
+          }, local.clerk_staff_preview_mode, local.clerk_owner_link_env, local.clerk_staff_preview_enabled ? {
           CLERK_PUBLISHABLE_KEY = "pk_test_${base64encode("${trimprefix(var.clerk_staff_preview.issuer, "https://")}$")}"
         } : {})
         content {

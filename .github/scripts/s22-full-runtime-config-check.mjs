@@ -15,6 +15,7 @@ const approvedHeads = new Set([
   "0031_s22_widget_inbound_route_management",
   "0032_s22_widget_recovery",
   "0033_first_owner_signup",
+  "0034_clerk_first_owner_link",
 ]);
 const canonical = (value) => {
   if (Array.isArray(value)) return value.map(canonical);
@@ -99,6 +100,7 @@ const clerkEnvironmentNames = new Set([
   "CLERK_ISSUER",
   "CLERK_PUBLISHABLE_KEY",
   "CLERK_SECRET_KEY",
+  "CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID",
   "CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT",
   "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY",
 ]);
@@ -132,11 +134,17 @@ function removeReviewedClerkEnvironment(container, workload, preview, after) {
   const reference = secret?.value_source?.[0]?.secret_key_ref?.[0];
   const signup = settings.get("CLERK_STAFF_PREVIEW_SIGNUP_SUBJECT");
   const expectedSubject = workload === "api" ? preview.signup_subject : null;
+  const ownerLink = settings.get("CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID");
   requireSafe(
     (signup === undefined ||
       (workload === "api" && validSignupSubject(signup.value) && !signup.value_source?.length)) &&
       (!after || (signup?.value ?? null) === (expectedSubject ?? null)) &&
-      settings.size === (signup === undefined ? 3 : 4) &&
+      (ownerLink === undefined ||
+        (typeof ownerLink.value === "string" &&
+          uuid.test(ownerLink.value) &&
+          !ownerLink.value_source?.length)) &&
+      (!after || (ownerLink?.value ?? null) === (preview.link_organization_id ?? null)) &&
+      settings.size === 3 + Number(signup !== undefined) + Number(ownerLink !== undefined) &&
       settings.get(origin)?.value === (workload === "api" ? preview.issuer : publishable) &&
       settings.get("CLERK_STAFF_SIGN_IN_PREVIEW_ONLY")?.value === "true" &&
       [origin, "CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"].every(
@@ -159,6 +167,7 @@ function verifyClerkSecretCreation(resource, after, variables) {
     preview != null &&
       preview.secret_version == null &&
       preview.signup_subject == null &&
+      preview.link_organization_id == null &&
       project === "lead-agent-stg-739284" &&
       after.project === project &&
       resource.change.before === null &&
@@ -413,6 +422,7 @@ export function verifyClerkSecretPlan(plan, providerSchema, expectedIssuer) {
 export function verifyClerkPreviewPlan(plan, providerSchema, expectedPreview) {
   const variables = plan.variables;
   const preview = variables?.clerk_staff_preview?.value;
+  const head = variables?.migration_head?.value;
   requireSafe(
     Array.isArray(plan.resource_changes) &&
       typeof expectedPreview?.issuer === "string" &&
@@ -426,9 +436,16 @@ export function verifyClerkPreviewPlan(plan, providerSchema, expectedPreview) {
       (preview.signup_subject == null ||
         (validSecretVersion(preview.secret_version) &&
           validSignupSubject(preview.signup_subject))) &&
+      (preview.link_organization_id ?? null) === (expectedPreview.link_organization_id ?? null) &&
+      (preview.link_organization_id == null ||
+        (head === "0034_clerk_first_owner_link" &&
+          validSecretVersion(preview.secret_version) &&
+          preview.signup_subject == null &&
+          typeof preview.link_organization_id === "string" &&
+          uuid.test(preview.link_organization_id))) &&
       variables.project_id?.value === "lead-agent-stg-739284" &&
       variables.region?.value === "me-central1" &&
-      variables.migration_head?.value === "0033_first_owner_signup",
+      ["0033_first_owner_signup", "0034_clerk_first_owner_link"].includes(head),
   );
   const block =
     providerSchema.provider_schemas?.["registry.terraform.io/hashicorp/google"]?.resource_schemas

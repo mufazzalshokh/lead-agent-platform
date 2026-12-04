@@ -75,6 +75,7 @@ on:
           - 0031_s22_widget_inbound_route_management
           - 0032_s22_widget_recovery
           - 0033_first_owner_signup
+          - 0034_clerk_first_owner_link
       api_image:
         description: Immutable API image reference by digest
         required: false
@@ -459,12 +460,22 @@ jobs:
             *) echo "Staging Terraform may run only from main or the S22 verification branch." >&2; exit 1 ;;
           esac
           [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TF_VAR_migration_head" == "0031_s22_widget_inbound_route_management" || "$TF_VAR_migration_head" == "0032_s22_widget_recovery" || "$TF_VAR_migration_head" == "0033_first_owner_signup" ]]
+          [[ "$TF_VAR_migration_head" == "0031_s22_widget_inbound_route_management" || "$TF_VAR_migration_head" == "0032_s22_widget_recovery" || "$TF_VAR_migration_head" == "0033_first_owner_signup" || "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]
           if [[ "$TF_VAR_migration_head" == "0032_s22_widget_recovery" ]]; then
             [[ "$PHASE" == "migrator-image-update" || "$PHASE" == "migrator-image-verify" || "$PHASE" == "migration-resume" || "$PHASE" == "full" || "$PHASE" == "api-image-verify" || "$PHASE" == "monitoring-policy" || "$PHASE" == "connection-fault-code" || "$PHASE" == "connection-fault-enable" || "$PHASE" == "connection-fault-remove" ]]
           fi
           if [[ "$TF_VAR_migration_head" == "0033_first_owner_signup" ]]; then
             [[ "$PHASE" == "runtime-preflight" || "$PHASE" == "migrator-image-update" || "$PHASE" == "migrator-image-verify" || "$PHASE" == "migration-resume" || "$PHASE" == "migration-validate" || "$PHASE" == "api-image-update" || "$PHASE" == "api-image-verify" || "$PHASE" == "clerk-preview" || "$PHASE" == "full" ]]
+          fi
+          if [[ "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]; then
+            [[ "$PHASE" == "migrator-image-update" || "$PHASE" == "migrator-image-verify" || "$PHASE" == "migration-resume" || "$PHASE" == "migration-validate" || "$PHASE" == "clerk-preview" ]]
+            [[ "$TF_VAR_project_id" == "lead-agent-stg-739284" && "$TF_VAR_region" == "me-central1" ]]
+            if [[ "$PHASE" == "migrator-image-update" || "$PHASE" == "migrator-image-verify" || "$PHASE" == "migration-resume" ]]; then
+              [[ "$TF_VAR_runtime_migration_head" == "0033_first_owner_signup" && "$TF_VAR_api_migration_head" == "0033_first_owner_signup" ]]
+            fi
+            if [[ "$PHASE" == "migration-resume" && "$ACTION" == "apply" ]]; then
+              [[ "$S22_MIGRATOR_EXECUTION_ID" =~ ^lead-agent-staging-migrator-[a-z0-9]+$ ]]
+            fi
           fi
           if [[ "$PHASE" == "full" && -n "$S22_RUNTIME_GIT_COMMIT_SHA" ]]; then
             [[ "$S22_RUNTIME_GIT_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -489,7 +500,7 @@ jobs:
             [[ -z "$APPROVAL_TOKEN" && -z "$PLAN_RUN_ID" && -z "$APPROVED_PLAN_SHA256" ]]
             [[ "$S22_MIGRATOR_GIT_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
             [[ "$TF_VAR_migrator_image" =~ ^me-central1-docker\.pkg\.dev/lead-agent-stg-739284/lead-agent/migrator@sha256:[0-9a-f]{64}$ ]]
-            [[ -z "$TF_VAR_runtime_migration_head" || ( "$TF_VAR_migration_head" == "0033_first_owner_signup" && "$TF_VAR_runtime_migration_head" == "0032_s22_widget_recovery" ) ]]
+            [[ -z "$TF_VAR_runtime_migration_head" || ( "$TF_VAR_migration_head" == "0033_first_owner_signup" && "$TF_VAR_runtime_migration_head" == "0032_s22_widget_recovery" ) || ( "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" && "$TF_VAR_runtime_migration_head" == "0033_first_owner_signup" ) ]]
             [[ -z "$S22_MIGRATOR_EXECUTION_ID" || "$S22_MIGRATOR_EXECUTION_ID" =~ ^lead-agent-staging-migrator-[a-z0-9]+$ ]]
           fi
           if [[ "${S22_AUTH_CALLBACK_REQUEST_ID:-}" == owner-workspace:* ]]; then
@@ -525,8 +536,14 @@ jobs:
           fi
           if [[ "$PHASE" == "clerk-preview" ]]; then
             [[ "$TF_VAR_project_id" == "lead-agent-stg-739284" && "$TF_VAR_region" == "me-central1" ]]
-            [[ "$TF_VAR_migration_head" == "0033_first_owner_signup" ]]
+            [[ "$TF_VAR_migration_head" == "0033_first_owner_signup" || "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]
+            [[ -z "$TF_VAR_runtime_migration_head" && -z "$TF_VAR_api_migration_head" ]]
             [[ "$S22_RUNTIME_GIT_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]; then
+              [[ "$S22_MIGRATOR_EXECUTION_ID" =~ ^lead-agent-staging-migrator-[a-z0-9]+$ ]]
+              [[ "$S22_MIGRATOR_GIT_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+              [[ "$TF_VAR_migrator_image" =~ ^me-central1-docker\.pkg\.dev/lead-agent-stg-739284/lead-agent/migrator@sha256:[0-9a-f]{64}$ ]]
+            fi
             jq -e 'type == "object" and (.issuer | test("^https://[a-z0-9-]+\\.clerk\\.accounts\\.dev$")) and (.secret_version == null or (.secret_version | test("^[1-9][0-9]*$")))' <<< "$TF_VAR_clerk_staff_preview" > /dev/null
             if [[ "$ACTION" == "apply" ]]; then
               [[ "$APPROVED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
@@ -2086,6 +2103,35 @@ jobs:
             [[ "$(gcloud secrets versions describe "$VERSION" --project=lead-agent-stg-739284 --secret=lead-agent-staging-clerk-staff-secret-key --format='value(state)')" == "ENABLED" ]]
           fi
 
+      - name: Verify prior PostgreSQL owner-link migration evidence
+        if: env.TF_VAR_migration_head == '0034_clerk_first_owner_link' && (env.S22_PHASE == 'clerk-preview' || (env.S22_PHASE == 'migration-resume' && env.S22_ACTION == 'apply'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXECUTION_JSON="$(mktemp)"
+          TASKS_JSON="$(mktemp)"
+          trap 'rm -f "$EXECUTION_JSON" "$TASKS_JSON"' EXIT
+          PROJECT_NUMBER="$(gcloud projects describe "$TF_VAR_project_id" --format='value(projectNumber)')"
+          EXECUTION_URL="https://run.googleapis.com/v2/projects/$TF_VAR_project_id/locations/me-central1/jobs/lead-agent-staging-migrator/executions/$S22_MIGRATOR_EXECUTION_ID"
+          ACCESS_TOKEN="$(gcloud auth print-access-token)"
+          curl --fail --silent --show-error --max-time 10 --header "Authorization: Bearer $ACCESS_TOKEN" \
+            "$EXECUTION_URL" > "$EXECUTION_JSON"
+          curl --fail --silent --show-error --max-time 10 --header "Authorization: Bearer $ACCESS_TOKEN" \
+            "$EXECUTION_URL/tasks?pageSize=2" > "$TASKS_JSON"
+          unset ACCESS_TOKEN
+          export S22_VALIDATOR_IMAGE_SOURCE="$S22_MIGRATOR_GIT_COMMIT_SHA"
+          if [[ "$S22_PHASE" == "migration-resume" ]]; then
+            export S22_VALIDATOR_SCHEMA_HEAD="0033_first_owner_signup"
+            EXPECTED_COUNT=34
+          else
+            export S22_VALIDATOR_SCHEMA_HEAD="$TF_VAR_migration_head"
+            EXPECTED_COUNT=35
+          fi
+          node .github/scripts/s22-database-validator-execution.mjs --receipt \
+            "$EXECUTION_JSON" "$TASKS_JSON" "$S22_MIGRATOR_EXECUTION_ID" "$PROJECT_NUMBER" \
+            .github/scripts/s22-staging-database-validator.mjs \
+            | jq -e --argjson count "$EXPECTED_COUNT" '.outcome == "PASS" and .applied_migration_count == $count and .first_owner_signup_boundary == "PASS" and ($count == 34 or .clerk_owner_link_boundary == "PASS")'
+
       - name: Create reviewed plan
         if: env.S22_PHASE != 'connection-fault-enable' && env.S22_PHASE != 'connection-fault-remove' && env.S22_PHASE != 'bootstrap-iam' && env.S22_PHASE != 'bootstrap-log-viewer' && env.S22_PHASE != 'bootstrap-log-viewer-remove' && env.S22_PHASE != 'foundation-reconcile-verify' && env.S22_PHASE != 'migration-diagnose' && env.S22_PHASE != 'migration-wiring-diagnose' && env.S22_PHASE != 'migration-error-read' && env.S22_PHASE != 'migration-validate' && env.S22_PHASE != 'api-image-verify' && env.S22_PHASE != 'migrator-image-verify' && env.S22_PHASE != 'runtime-preflight' && env.S22_PHASE != 'runtime-diagnose' && env.S22_PHASE != 'auth-callback-diagnose' && env.S22_PHASE != 'instagram-verify-access' && env.S22_PHASE != 'instagram-verify' && env.S22_PHASE != 'instagram-verify-access-remove' && env.S22_PHASE != 'telegram-verify-access' && env.S22_PHASE != 'telegram-verify' && env.S22_PHASE != 'telegram-verify-access-remove' && env.S22_PHASE != 'owner-workspace-verify' && env.S22_ACTION == 'plan'
         working-directory: infra/deploy/gcp/staging
@@ -2098,6 +2144,8 @@ jobs:
             TARGETS+=(-target=google_secret_manager_secret_iam_member.clerk_staff_preview)
           elif [[ "$S22_PHASE" == "clerk-preview" ]]; then
             TARGETS+=('-target=google_cloud_run_v2_service.api[0]' '-target=google_cloud_run_v2_service.web[0]')
+          elif [[ "$S22_PHASE" == "migrator-image-update" && "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]; then
+            TARGETS+=('-target=google_cloud_run_v2_job.migrator[0]')
           fi
           terraform plan -lock-timeout=5m "${TARGETS[@]}" -out=s22.tfplan
           sha256sum s22.tfplan > s22.tfplan.sha256
@@ -5830,9 +5878,14 @@ jobs:
         run: |
           set -euo pipefail
           STATE_COUNT="$(terraform state list | wc -l | tr -d '[:space:]')"
-          [[ "$STATE_COUNT" == "89" ]]
+          TARGETS=()
+          if [[ "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]; then
+            TARGETS+=('-target=google_cloud_run_v2_job.migrator[0]')
+          else
+            [[ "$STATE_COUNT" == "89" ]]
+          fi
           set +e
-          terraform plan -detailed-exitcode -lock-timeout=5m
+          terraform plan -detailed-exitcode -lock-timeout=5m "${TARGETS[@]}"
           PLAN_EXIT_CODE=$?
           set -e
           [[ "$PLAN_EXIT_CODE" == "0" ]]
@@ -5844,6 +5897,7 @@ jobs:
               0031_s22_widget_inbound_route_management) echo "migration_count=32" ;;
               0032_s22_widget_recovery) echo "migration_count=33" ;;
               0033_first_owner_signup) echo "migration_count=34" ;;
+              0034_clerk_first_owner_link) echo "migration_count=35" ;;
             esac
             echo "production_table_count=52"
             echo "force_rls_table_count=48"

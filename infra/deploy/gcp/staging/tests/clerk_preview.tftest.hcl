@@ -118,3 +118,39 @@ run "reject_non_development_issuer" {
   }
   expect_failures = [var.clerk_staff_preview]
 }
+
+run "scope_existing_owner_link_to_reviewed_head" {
+  command = plan
+  variables {
+    migration_head = "0034_clerk_first_owner_link"
+    clerk_staff_preview = {
+      issuer               = "https://staging-example.clerk.accounts.dev"
+      secret_version       = "2"
+      link_organization_id = "0193f1a8-7f65-7c28-a434-a10796c46299"
+    }
+  }
+
+  assert {
+    condition = alltrue([for service in [google_cloud_run_v2_service.api[0], google_cloud_run_v2_service.web[0]] :
+      one([for entry in service.template[0].containers[0].env : entry.value if entry.name == "CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID"]) == "0193f1a8-7f65-7c28-a434-a10796c46299"
+    ])
+    error_message = "Only the reviewed clinic may be configured on both pilot services."
+  }
+
+  assert {
+    condition     = local.api_plain_env.AUTH_STAGING_SIMPLE_SIGN_IN == "true"
+    error_message = "The pilot preserves regular staging sign-in."
+  }
+}
+
+run "deny_existing_owner_link_before_migration" {
+  command = plan
+  variables {
+    clerk_staff_preview = {
+      issuer               = "https://staging-example.clerk.accounts.dev"
+      secret_version       = "2"
+      link_organization_id = "0193f1a8-7f65-7c28-a434-a10796c46299"
+    }
+  }
+  expect_failures = [google_cloud_run_v2_service.api]
+}

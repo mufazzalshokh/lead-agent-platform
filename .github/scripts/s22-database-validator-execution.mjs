@@ -8,6 +8,7 @@ const counts = new Map([
   ["0031_s22_widget_inbound_route_management", 32],
   ["0032_s22_widget_recovery", 33],
   ["0033_first_owner_signup", 34],
+  ["0034_clerk_first_owner_link", 35],
 ]);
 const freshOwnerFailures = new Map([
   [70, "registration_missing"],
@@ -44,7 +45,8 @@ export function databaseValidatorReceipt(execution, taskList, expected) {
             workspaceId,
           ))) &&
       (schemaHead === packagedHead ||
-        (packagedHead === "0033_first_owner_signup" && schemaHead === "0032_s22_widget_recovery")),
+        (counts.get(packagedHead) >= 34 &&
+          counts.get(schemaHead) === counts.get(packagedHead) - 1)),
     "S22V090_VALIDATOR_EXPECTATION",
   );
   const executionNames = [project, projectNumber].map(
@@ -155,7 +157,8 @@ export function databaseValidatorReceipt(execution, taskList, expected) {
     packaged_migration_head: packagedHead,
     applied_migration_head: schemaHead,
     applied_migration_count: counts.get(schemaHead),
-    ...(schemaHead === "0033_first_owner_signup" && { first_owner_signup_boundary: "PASS" }),
+    ...(counts.get(schemaHead) >= 34 && { first_owner_signup_boundary: "PASS" }),
+    ...(schemaHead === "0034_clerk_first_owner_link" && { clerk_owner_link_boundary: "PASS" }),
     outcome: "PASS",
     summary: true,
   };

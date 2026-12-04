@@ -213,8 +213,9 @@ variable "migration_head" {
       "0031_s22_widget_inbound_route_management",
       "0032_s22_widget_recovery",
       "0033_first_owner_signup",
+      "0034_clerk_first_owner_link",
     ], var.migration_head)
-    error_message = "S22 requires an explicitly reviewed migration head (0031, 0032, or 0033)."
+    error_message = "S22 requires an explicitly reviewed migration head (0031 through 0034)."
   }
 }
 
@@ -363,11 +364,12 @@ variable "auth0_client_id" {
 }
 
 variable "clerk_staff_preview" {
-  description = "Clerk development issuer, optional Secret Manager version, and optional exact disposable user subject for a staging signup test."
+  description = "Clerk development issuer, optional pinned secret version, and optional disposable signup subject or existing-owner pilot organization."
   type = object({
-    issuer         = string
-    secret_version = optional(string)
-    signup_subject = optional(string)
+    issuer               = string
+    secret_version       = optional(string)
+    signup_subject       = optional(string)
+    link_organization_id = optional(string)
   })
   default = null
 
@@ -377,9 +379,13 @@ variable "clerk_staff_preview" {
       (var.clerk_staff_preview.secret_version == null ? true : can(regex("^[1-9][0-9]*$", var.clerk_staff_preview.secret_version))) &&
       (var.clerk_staff_preview.signup_subject == null ? true : (
         var.clerk_staff_preview.secret_version != null && can(regex("^user_[A-Za-z0-9]{1,128}$", var.clerk_staff_preview.signup_subject))
+      )) &&
+      (var.clerk_staff_preview.link_organization_id == null ? true : (
+        var.clerk_staff_preview.secret_version != null && var.clerk_staff_preview.signup_subject == null &&
+        can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", var.clerk_staff_preview.link_organization_id))
       ))
     )
-    error_message = "The Clerk preview requires a development issuer. Its secret version must be a positive integer, and a disposable signup subject requires a pinned version."
+    error_message = "The Clerk preview requires a development issuer. A disposable subject or one existing-owner pilot UUIDv7 requires a pinned positive secret version."
   }
 }
 

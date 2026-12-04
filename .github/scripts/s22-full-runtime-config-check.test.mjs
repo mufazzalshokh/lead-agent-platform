@@ -235,8 +235,8 @@ const recoveryFixture = (head = "0032_s22_widget_recovery") => {
 const clerkPreviewIssuer = "https://synthetic-staging.clerk.accounts.dev";
 const clerkPreviewSecret = "lead-agent-staging-clerk-staff-secret-key";
 
-function clerkPreviewFixture() {
-  const plan = recoveryFixture("0033_first_owner_signup");
+function clerkPreviewFixture(head = "0033_first_owner_signup") {
+  const plan = recoveryFixture(head);
   const migrator = findChange(plan, "migrator");
   migrator.actions = ["no-op"];
   migrator.before = structuredClone(migrator.after);
@@ -420,6 +420,38 @@ test("allows only initial provisioning for the two private Clerk secret readers"
   );
   plan.resource_changes.at(-1).change.after.member = "allUsers";
   denied(plan);
+});
+
+test("the existing-owner pilot requires the new head and the same exact clinic on API and Web", () => {
+  const head = "0034_clerk_first_owner_link";
+  const organization = "0193f1a8-7f65-7c28-a434-a10796c46299";
+  const plan = clerkPreviewFixture(head);
+  plan.variables.project_id = { value: "lead-agent-stg-739284" };
+  plan.variables.region = { value: "me-central1" };
+  const worker = findChange(plan, "worker");
+  worker.actions = ["no-op"];
+  worker.after = structuredClone(worker.before);
+  worker.after_unknown = {};
+  const preview = plan.variables.clerk_staff_preview.value;
+  preview.link_organization_id = organization;
+  const name = "CLERK_STAFF_PREVIEW_LINK_ORGANIZATION_ID";
+  const api = getContainer(findChange(plan, "api").after, "api");
+  const web = getContainer(findChange(plan, "web").after, "web");
+  api.env.push({ name, value: organization });
+  web.env.push({ name, value: organization });
+  assert.equal(verifyClerkPreviewPlan(plan, schema, preview).changedResources, 2);
+
+  web.env.at(-1).value = "0193f1a8-7f65-7c28-a434-a10796c46298";
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, preview),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
+  web.env.at(-1).value = organization;
+  plan.variables.migration_head.value = "0033_first_owner_signup";
+  assert.throws(
+    () => verifyClerkPreviewPlan(plan, schema, preview),
+    /S22_FULL_RUNTIME_CONFIGURATION_DENIED/u,
+  );
 });
 
 test("allows reviewed recovery head with exact migration labels and all other configuration preserved", () => {

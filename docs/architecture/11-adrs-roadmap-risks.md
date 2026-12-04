@@ -130,6 +130,12 @@ registration and active membership, stores the exact Clerk issuer and subject
 against the same User, and records one `external_identity.linked` audit event.
 The original identity stays available during the pilot.
 
+The staging rollout installs just the pinned migrator first and validates
+PostgreSQL 17 before and after applying migration `0034`. The API and Web
+preview requires the exact successful 35-migration validation execution.
+Configure the pilot clinic through `STAGING_CLERK_STAFF_PREVIEW` using
+`link_organization_id` after the database has been verified.
+
 ### ADR-008: pg-boss for PostgreSQL-backed background work
 
 **Status:** Accepted

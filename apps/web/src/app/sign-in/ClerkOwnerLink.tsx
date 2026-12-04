@@ -1,6 +1,7 @@
 "use client";
 
 import { SignIn, useAuth, useClerk, useUser } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
 import {
   StaffMeResponseSchema,
   StaffStepUpNavigationSchema,
@@ -17,6 +18,7 @@ export function ClerkOwnerLink({ organizationId }: Readonly<{ organizationId: Or
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const { user } = useUser();
   const { signOut } = useClerk();
+  const router = useRouter();
   const [owner, setOwner] = useState<OwnerState>("loading");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export function ClerkOwnerLink({ organizationId }: Readonly<{ organizationId: Or
   const verifyOwner = async () => {
     const csrf = readCsrfCookie(document.cookie);
     if (csrf === null) {
-      window.location.assign(legacySignIn);
+      window.location.assign(new URL(legacySignIn, window.location.origin).href);
       return;
     }
     setMessage(null);
@@ -121,7 +123,7 @@ export function ClerkOwnerLink({ organizationId }: Readonly<{ organizationId: Or
           setMessage("Could not link this account to the clinic.");
         }
       } else {
-        window.location.assign(signInPath);
+        router.replace(signInPath);
       }
     } catch {
       setMessage("Could not link this account to the clinic. Try again.");

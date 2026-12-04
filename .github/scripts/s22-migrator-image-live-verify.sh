@@ -77,10 +77,16 @@ report_check secret_reference_count "$SECRET_COUNT" '5' "$(matches "$SECRET_COUN
 report_check secret_reference_versions "$SECRET_VERSIONS" '["latest","latest","latest","latest","latest"]' "$(matches "$SECRET_VERSIONS" '["latest","latest","latest","latest","latest"]')"
 
 STATE_COUNT="$(terraform state list | wc -l | tr -d '[:space:]')"
-report_check terraform_state_count "$STATE_COUNT" '89' "$(matches "$STATE_COUNT" '89')"
+TARGETS=()
+if [[ "$TF_VAR_migration_head" == "0034_clerk_first_owner_link" ]]; then
+  TARGETS+=('-target=google_cloud_run_v2_job.migrator[0]')
+  echo "terraform_state_count=$STATE_COUNT" | tee -a "$EVIDENCE"
+else
+  report_check terraform_state_count "$STATE_COUNT" '89' "$(matches "$STATE_COUNT" '89')"
+fi
 
 set +e
-terraform plan -detailed-exitcode -lock-timeout=5m > /dev/null
+terraform plan -detailed-exitcode -lock-timeout=5m "${TARGETS[@]}" > /dev/null
 PLAN_EXIT_CODE=$?
 set -e
 report_check terraform_convergence_exit_code "$PLAN_EXIT_CODE" '0' "$(matches "$PLAN_EXIT_CODE" '0')"

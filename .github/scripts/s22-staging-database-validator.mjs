@@ -130,6 +130,7 @@ const migrationProfile = (head) => {
     ["0031_s22_widget_inbound_route_management", 32],
     ["0032_s22_widget_recovery", 33],
     ["0033_first_owner_signup", 34],
+    ["0034_clerk_first_owner_link", 35],
   ]).get(head);
   if (count === undefined) {
     const error = new Error("Unreviewed migration head");
@@ -205,14 +206,13 @@ const main = async () => {
   const profile = migrationProfile(process.env.S22_VALIDATOR_SCHEMA_HEAD ?? packaged.head);
   if (
     profile.head !== packaged.head &&
-    !(packaged.head === "0033_first_owner_signup" && profile.head === "0032_s22_widget_recovery")
+    !(profile.count === 33 && packaged.count === 34) &&
+    !(profile.count === 34 && packaged.count === 35)
   ) {
     throw new Error("Unapproved validator schema and package combination");
   }
   const requiredDefinerRoles =
-    profile.head === "0033_first_owner_signup"
-      ? [...definerRoles, "lead_agent_signup_definer"].sort()
-      : definerRoles;
+    profile.count >= 34 ? [...definerRoles, "lead_agent_signup_definer"].sort() : definerRoles;
   const { withLibpqCompatibleRequireSsl } = await import("@lead-agent/config");
   const { Pool } = await import("pg");
   const { readStagingMigrationManifest, stagingRolePasswordFromUrl } =
@@ -430,7 +430,7 @@ const main = async () => {
     );
   }
 
-  if (profile.head === "0033_first_owner_signup") {
+  if (profile.count >= 34) {
     await check(
       {
         assertion: "first_owner_signup_boundary",
@@ -471,6 +471,39 @@ const main = async () => {
             observed,
             pass: observed !== null && Object.values(observed).every((value) => value === true),
           };
+        }),
+    );
+  }
+
+  if (profile.count === 35) {
+    await check(
+      {
+        assertion: "clerk_owner_link_boundary",
+        expected: "auth_only_owner_link_with_bounded_definer",
+        failureCode: "S22V037_CLERK_OWNER_LINK_BOUNDARY",
+      },
+      () =>
+        withAdmin(async (client) => {
+          const result = await client.query(`
+          select procedure.prosecdef
+                   and owner.rolname = 'lead_agent_membership_definer'
+                   and 'search_path=pg_catalog' = any(procedure.proconfig)
+                   and pg_catalog.has_function_privilege('lead_agent_auth', procedure.oid, 'EXECUTE')
+                   and not pg_catalog.has_function_privilege('lead_agent_runtime', procedure.oid, 'EXECUTE')
+                   and not pg_catalog.has_function_privilege('lead_agent_ingress', procedure.oid, 'EXECUTE')
+                   and not exists (
+                     select 1 from pg_catalog.aclexplode(
+                       coalesce(procedure.proacl, pg_catalog.acldefault('f', procedure.proowner))
+                     ) as grant_entry where grant_entry.grantee = 0
+                   ) as boundary_valid
+            from pg_catalog.pg_proc as procedure
+            join pg_catalog.pg_roles as owner on owner.oid = procedure.proowner
+           where procedure.oid = pg_catalog.to_regprocedure(
+             'app.link_first_owner_clerk_identity(uuid,uuid,uuid,varchar,varchar,varchar,uuid,uuid,varchar,uuid)'
+           )
+        `);
+          const pass = result.rows[0]?.boundary_valid === true;
+          return { observed: pass, pass };
         }),
     );
   }

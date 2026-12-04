@@ -26,7 +26,7 @@ jq -e --arg project "$TF_VAR_project_id" --arg region "$TF_VAR_region" \
   --arg widget_session "${TF_VAR_ai_journey_widget_session_id:-}" \
   --arg api_origin "$TF_VAR_api_public_origin" --arg web_origin "$TF_VAR_web_public_origin" \
   --argjson clerk_preview "${TF_VAR_clerk_staff_preview:-null}" '
-  def clerk_config: if . == null then null else {issuer, secret_version, signup_subject} end;
+  def clerk_config: if . == null then null else {issuer, secret_version, signup_subject, link_organization_id} end;
   .variables.project_id.value == $project
     and .variables.region.value == $region
     and .variables.git_commit_sha.value == $commit

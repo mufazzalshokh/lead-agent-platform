@@ -36,6 +36,7 @@ test("database validator accepts only the exact approved packaged heads and thei
   assert.equal(profile("0031_s22_widget_inbound_route_management").count, 32);
   assert.equal(profile("0032_s22_widget_recovery").count, 33);
   assert.equal(profile("0033_first_owner_signup").count, 34);
+  assert.equal(profile("0034_clerk_first_owner_link").count, 35);
   for (const head of [undefined, "", "0030_s22_first_tenant_bootstrap", "0033_unreviewed"])
     assert.throws(() => profile(head), /Unreviewed migration head/u);
   assert.match(validator, /migrationProfile\(required\("DEPLOYMENT_MIGRATION_HEAD"\)\)/u);
@@ -131,6 +132,32 @@ test("validates pinned Cloud Run task status and emits only the approved databas
   assert.equal(receipt.applied_migration_count, 34);
   assert.equal(receipt.first_owner_signup_boundary, "PASS");
   assert.doesNotMatch(JSON.stringify(receipt), /sensitive data|DATABASE_URL/u);
+  const nextHead = "0034_clerk_first_owner_link";
+  const nextTasks = structuredClone(tasks);
+  const nextEnv = nextTasks.tasks[0].containers[0].env;
+  nextEnv.find(({ name }) => name === "DEPLOYMENT_MIGRATION_HEAD").value = nextHead;
+  assert.equal(
+    databaseValidatorReceipt(fixture, nextTasks, { ...expected, packagedHead: nextHead })
+      .applied_migration_count,
+    34,
+  );
+  assert.throws(
+    () =>
+      databaseValidatorReceipt(fixture, nextTasks, {
+        ...expected,
+        packagedHead: nextHead,
+        schemaHead: nextHead,
+      }),
+    { message: /^S22V093/u },
+  );
+  nextEnv.find(({ name }) => name === "S22_VALIDATOR_SCHEMA_HEAD").value = nextHead;
+  const ownerLinkReceipt = databaseValidatorReceipt(fixture, nextTasks, {
+    ...expected,
+    packagedHead: nextHead,
+    schemaHead: nextHead,
+  });
+  assert.equal(ownerLinkReceipt.applied_migration_count, 35);
+  assert.equal(ownerLinkReceipt.clerk_owner_link_boundary, "PASS");
   const omittedRetryLimit = structuredClone(fixture);
   delete omittedRetryLimit.template.maxRetries;
   assert.equal(
