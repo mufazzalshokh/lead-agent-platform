@@ -2,7 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import { OrganizationIdSchema, isSchemaValue } from "@lead-agent/contracts";
 import { Suspense } from "react";
 
-import { readOrganizationContext } from "../../../lib/staff-ui";
+import { readOrganizationContext, readStaffAuthRecovery } from "../../../lib/staff-ui";
 import { ClerkOwnerLink } from "../ClerkOwnerLink";
 import { ClerkStaffSignIn } from "../ClerkStaffSignIn";
 
@@ -47,7 +47,10 @@ export default async function SignInPage({
             allowSignUp={process.env["CLERK_STAFF_SIGN_IN_PREVIEW_ONLY"] !== "true"}
           />
         ) : (
-          <ClerkOwnerLink organizationId={linkOrganization} />
+          <ClerkOwnerLink
+            organizationId={linkOrganization}
+            initialAuthRecovery={readStaffAuthRecovery(parameters["auth"])}
+          />
         )}
       </Suspense>
     </ClerkProvider>

@@ -10,11 +10,18 @@ import {
 } from "@lead-agent/contracts";
 import { useEffect, useState } from "react";
 
-import { readCsrfCookie, readStaffMembershipRole } from "../../lib/staff-ui";
+import {
+  readCsrfCookie,
+  readStaffMembershipRole,
+  type StaffAuthRecovery,
+} from "../../lib/staff-ui";
 
 type OwnerState = "loading" | "sign-in" | "step-up" | "ready" | "error";
 
-export function ClerkOwnerLink({ organizationId }: Readonly<{ organizationId: OrganizationId }>) {
+export function ClerkOwnerLink({
+  organizationId,
+  initialAuthRecovery,
+}: Readonly<{ organizationId: OrganizationId; initialAuthRecovery: StaffAuthRecovery | null }>) {
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const { user } = useUser();
   const { signOut } = useClerk();
@@ -146,7 +153,19 @@ export function ClerkOwnerLink({ organizationId }: Readonly<{ organizationId: Or
           <h1>Link your Clerk account</h1>
           {owner === "loading" ? <p role="status">Checking clinic access…</p> : null}
           {owner === "sign-in" ? (
-            <a href={legacySignIn}>Sign in as the current clinic owner</a>
+            <>
+              {initialAuthRecovery === "denied" ? (
+                <p>
+                  Lead Agent could not match that sign-in to the clinic owner. Use the account that
+                  created this clinic.
+                </p>
+              ) : initialAuthRecovery === "reauthenticate" ? (
+                <p>
+                  Owner verification could not be completed. Start a new sign-in from this page.
+                </p>
+              ) : null}
+              <a href={legacySignIn}>Sign in as the current clinic owner</a>
+            </>
           ) : null}
           {owner === "step-up" ? (
             <button

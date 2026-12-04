@@ -353,8 +353,25 @@ const isStaleBrowserSession = (error: unknown): boolean =>
   error instanceof BrowserAuthenticationTokenInvalidError ||
   error instanceof SessionAuthenticationRequiredError;
 
-const staffAuthRecoveryPath = (returnPath: string, recovery: AuthCallbackRecovery): string => {
+const staffAuthRecoveryPath = (
+  returnPath: string,
+  recovery: AuthCallbackRecovery,
+  pilotOrganization?: OrganizationId,
+): string => {
   const target = new URL(returnPath, "https://lead-agent.invalid");
+  if (
+    pilotOrganization !== undefined &&
+    target.pathname === "/sign-in" &&
+    target.searchParams.get("organization") === pilotOrganization &&
+    target.searchParams.get("mode") === "link"
+  ) {
+    const query = new URLSearchParams({
+      organization: pilotOrganization,
+      mode: "link",
+      auth: recovery,
+    });
+    return `/sign-in?${query.toString()}`;
+  }
   if (target.pathname !== "/staff") {
     target.pathname = "/staff";
     target.search = "";
@@ -1097,7 +1114,11 @@ const registerStaffAuth = async (
       const recovery = authCallbackRecovery(error);
       if (recovery !== null) {
         clearSecurityCookies(reply);
-        await reply.redirect(staffAuthRecoveryPath(returnPath, recovery), 303);
+        const pilotOrganization =
+          clerk !== undefined && dependencies.clerkPreviewOnly === true
+            ? clerkOwnerLink?.organizationId
+            : undefined;
+        await reply.redirect(staffAuthRecoveryPath(returnPath, recovery, pilotOrganization), 303);
         return;
       }
       throw error;

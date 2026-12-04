@@ -976,6 +976,46 @@ describe("S6.6 Fastify staff browser authentication", { timeout: 30_000 }, () =>
     }
   });
 
+  it("returns a failed owner verification to just the configured clinic pilot", async () => {
+    const fixture = createFixture(true, true);
+    fixture.controls.identityUser = null;
+    const api = createApi({
+      staffAuth: {
+        ...fixture.dependencies,
+        clerkPreviewOnly: true,
+        clerkOwnerLink: { organizationId: ORGANIZATION_A, link: () => Promise.resolve() },
+      },
+    });
+    try {
+      for (const [organizationId, expected] of [
+        [ORGANIZATION_A, `/sign-in?organization=${ORGANIZATION_A}&mode=link&auth=denied`],
+        [ORGANIZATION_B, "/staff?auth=denied"],
+      ] as const) {
+        const returnPath = `/sign-in?organization=${organizationId}&mode=link`;
+        const started = await api.inject({
+          method: "GET",
+          url: "/v1/staff/auth/login?return_to=" + encodeURIComponent(returnPath),
+        });
+        const response = await api.inject({
+          headers: {
+            cookie: cookieHeader([
+              "__Host-lead-auth-transaction",
+              cookieValue(started.headers, "__Host-lead-auth-transaction"),
+            ]),
+          },
+          method: "GET",
+          url: "/v1/staff/auth/callback?code=x&state=" + authorizationState(started.headers),
+        });
+        expect(response.statusCode).toBe(303);
+        expect(response.headers.location).toBe(expected);
+        expect(cookieValue(response.headers, "__Host-lead-session")).toBe("");
+      }
+    } finally {
+      await api.close();
+      await fixture.api.close();
+    }
+  });
+
   it("returns principal-only session status without tenant or permission authority", async () => {
     const fixture = createFixture();
     try {
